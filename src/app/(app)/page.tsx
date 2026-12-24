@@ -1,0 +1,111 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { getDb } from "@/db/client";
+import { toPersianDigits } from "@/lib/format";
+import { requireUser } from "@/modules/auth/guard";
+import { hasPermission } from "@/modules/auth/permissions";
+import { listRoles, listUsers } from "@/modules/auth/service";
+
+export const metadata: Metadata = { title: "داشبورد" };
+
+/** Roadmap of all sections, in build order. */
+const MODULES = [
+  { title: "ورود، کاربران و نقش‌ها", ready: true },
+  { title: "مشتریان و مخاطبان", ready: false },
+  { title: "کالاها و خدمات پایه و لیست قیمت", ready: false },
+  { title: "پیش‌فاکتور و قیمت‌گذاری", ready: false },
+  { title: "سفارش‌ها و کارها", ready: false },
+  { title: "پیش از چاپ و مدیریت فایل‌ها", ready: false },
+  { title: "مراحل تولید و زمان‌بندی", ready: false },
+  { title: "انبار", ready: false },
+  { title: "خرید و تأمین‌کنندگان", ready: false },
+  { title: "صورت‌حساب، پرداخت و حسابداری", ready: false },
+  { title: "کارمندان و شیفت‌ها", ready: false },
+  { title: "گزارش‌ها و داشبورد", ready: false },
+];
+
+export default async function DashboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ denied?: string }>;
+}) {
+  const user = await requireUser();
+  const { denied } = await searchParams;
+
+  const canSeeUsers = hasPermission(user.permissions, "users.view");
+  let activeUsers = 0;
+  let roleCount = 0;
+
+  if (canSeeUsers) {
+    const db = await getDb();
+    const [usersList, rolesList] = await Promise.all([listUsers(db), listRoles(db)]);
+    activeUsers = usersList.filter((u) => u.isActive).length;
+    roleCount = rolesList.length;
+  }
+
+  return (
+    <div className="stack-lg">
+      <header className="page-head">
+        <div>
+          <h1 className="page-title">سلام، {user.fullName}</h1>
+          <p className="muted">به سامانه مدیریت چاپخانه خوش آمدید.</p>
+        </div>
+        <span className="badge badge-blue">نقش شما: {user.roleName}</span>
+      </header>
+
+      {denied && (
+        <p className="alert alert-error" role="alert">
+          شما به این بخش دسترسی ندارید.
+        </p>
+      )}
+
+      {canSeeUsers && (
+        <section className="stats">
+          <div className="card stat">
+            <span className="stat-label">کاربران فعال</span>
+            <strong className="stat-value">{toPersianDigits(activeUsers)}</strong>
+          </div>
+          <div className="card stat">
+            <span className="stat-label">نقش‌ها</span>
+            <strong className="stat-value">{toPersianDigits(roleCount)}</strong>
+          </div>
+          <div className="card stat">
+            <span className="stat-label">دسترسی‌های شما</span>
+            <strong className="stat-value">{toPersianDigits(user.permissions.length)}</strong>
+          </div>
+        </section>
+      )}
+
+      <section className="card">
+        <div className="card-head">
+          <h2 className="card-title">بخش‌های سامانه</h2>
+          <span className="muted small">هر بخش را به ترتیب می‌سازیم.</span>
+        </div>
+        <ol className="module-list">
+          {MODULES.map((module, index) => (
+            <li key={module.title} className={module.ready ? "module-item ready" : "module-item"}>
+              <span className="module-num">{toPersianDigits(index + 1)}</span>
+              <span className="module-title">{module.title}</span>
+              <span className={module.ready ? "badge badge-green" : "badge badge-gray"}>
+                {module.ready ? "آماده" : "به‌زودی"}
+              </span>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      {canSeeUsers && (
+        <div className="quick-links">
+          <Link className="btn btn-secondary" href="/users">
+            مدیریت کاربران
+          </Link>
+          {hasPermission(user.permissions, "roles.view") && (
+            <Link className="btn btn-secondary" href="/roles">
+              نقش‌ها و دسترسی‌ها
+            </Link>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

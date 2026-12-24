@@ -1,0 +1,46 @@
+import type { ReactNode } from "react";
+import { logoutAction } from "@/modules/auth/actions";
+import { hasPermission } from "@/modules/auth/permissions";
+import type { SessionUser } from "@/modules/auth/service";
+import { NavLinks, type NavItem } from "./nav-links";
+
+export function AppShell({ user, children }: { user: SessionUser; children: ReactNode }) {
+  const items: NavItem[] = [{ href: "/", label: "داشبورد" }];
+  if (hasPermission(user.permissions, "users.view")) {
+    items.push({ href: "/users", label: "کاربران" });
+  }
+  if (hasPermission(user.permissions, "roles.view")) {
+    items.push({ href: "/roles", label: "نقش‌ها و دسترسی‌ها" });
+  }
+  items.push({ href: "/account", label: "حساب من" });
+
+  return (
+    <div className="shell">
+      <aside className="sidebar">
+        <div className="sidebar-brand">
+          <span className="brand-mark" aria-hidden="true">
+            چ
+          </span>
+          <div>
+            <strong>چاپخانه</strong>
+            <span>سامانه مدیریت</span>
+          </div>
+        </div>
+
+        <NavLinks items={items} />
+
+        <div className="sidebar-user">
+          <div className="user-name">{user.fullName}</div>
+          <div className="user-role">{user.roleName}</div>
+          <form action={logoutAction}>
+            <button type="submit" className="btn btn-ghost btn-block">
+              خروج
+            </button>
+          </form>
+        </div>
+      </aside>
+
+      <main className="content">{children}</main>
+    </div>
+  );
+}
