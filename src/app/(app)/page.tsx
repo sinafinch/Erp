@@ -5,8 +5,11 @@ import { toPersianDigits } from "@/lib/format";
 import { requireUser } from "@/modules/auth/guard";
 import { hasPermission } from "@/modules/auth/permissions";
 import { listRoles, listUsers } from "@/modules/auth/service";
+import { formatNumber } from "@/modules/catalog/format";
 import { getCatalogStats, type CatalogStats } from "@/modules/catalog/service";
 import { getCustomerStats } from "@/modules/customers/service";
+import { getQuoteStats, type QuoteStats } from "@/modules/quotes/service";
+import { currencyLabel } from "@/modules/settings/service";
 
 export const metadata: Metadata = { title: "داشبورد" };
 
@@ -15,7 +18,7 @@ const MODULES = [
   { title: "ورود، کاربران و نقش‌ها", ready: true },
   { title: "مشتریان و مخاطبان", ready: true },
   { title: "کالاها و خدمات پایه و لیست قیمت", ready: true },
-  { title: "پیش‌فاکتور و قیمت‌گذاری", ready: false },
+  { title: "پیش‌فاکتور و قیمت‌گذاری", ready: true },
   { title: "سفارش‌ها و کارها", ready: false },
   { title: "پیش از چاپ و مدیریت فایل‌ها", ready: false },
   { title: "مراحل تولید و زمان‌بندی", ready: false },
@@ -37,6 +40,7 @@ export default async function DashboardPage({
   const canSeeCustomers = hasPermission(user.permissions, "customers.view");
   const canSeeUsers = hasPermission(user.permissions, "users.view");
   const canSeeCatalog = hasPermission(user.permissions, "catalog.view");
+  const canSeeQuotes = hasPermission(user.permissions, "quotes.view");
 
   const db = await getDb();
 
@@ -48,6 +52,11 @@ export default async function DashboardPage({
   let catalogStats: CatalogStats | null = null;
   if (canSeeCatalog) {
     catalogStats = await getCatalogStats(db);
+  }
+
+  let quoteStats: QuoteStats | null = null;
+  if (canSeeQuotes) {
+    quoteStats = await getQuoteStats(db);
   }
 
   let activeUsers = 0;
@@ -118,6 +127,29 @@ export default async function DashboardPage({
         </section>
       )}
 
+      {quoteStats && (
+        <section className="stack">
+          <h2 className="section-title">پیش‌فاکتورها</h2>
+          <div className="stats">
+            <div className="card stat">
+              <span className="stat-label">پیش‌فاکتورهای باز</span>
+              <strong className="stat-value">{toPersianDigits(quoteStats.openCount)}</strong>
+            </div>
+            <div className="card stat">
+              <span className="stat-label">پیش‌فاکتورهای این ماه</span>
+              <strong className="stat-value">{toPersianDigits(quoteStats.monthCount)}</strong>
+            </div>
+            <div className="card stat">
+              <span className="stat-label">مبلغ کل این ماه</span>
+              <strong className="stat-value">
+                {formatNumber(quoteStats.monthTotal)}{" "}
+                <span className="stat-unit">{currencyLabel(quoteStats.currency)}</span>
+              </strong>
+            </div>
+          </div>
+        </section>
+      )}
+
       {canSeeUsers && (
         <section className="stats">
           <div className="card stat">
@@ -162,6 +194,11 @@ export default async function DashboardPage({
         {canSeeCatalog && (
           <Link className="btn btn-secondary" href="/catalog">
             کالاها و قیمت‌ها
+          </Link>
+        )}
+        {canSeeQuotes && (
+          <Link className="btn btn-secondary" href="/quotes">
+            پیش‌فاکتورها
           </Link>
         )}
         {canSeeUsers && (

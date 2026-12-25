@@ -9,6 +9,8 @@ export const PERMISSIONS = [
   { key: "customers.manage", label: "ساختن و ویرایش مشتریان و مخاطبان" },
   { key: "catalog.view", label: "دیدن کالاها، خدمات و لیست قیمت" },
   { key: "catalog.manage", label: "ساختن و ویرایش کالاها، خدمات و لیست قیمت" },
+  { key: "quotes.view", label: "دیدن پیش‌فاکتورها" },
+  { key: "quotes.manage", label: "ساختن و ویرایش پیش‌فاکتورها و تنظیمات آن" },
 ] as const;
 
 export type PermissionKey = (typeof PERMISSIONS)[number]["key"];
@@ -49,7 +51,7 @@ export const DEFAULT_ROLES = [
   {
     key: SYSTEM_ROLE_KEYS.manager,
     name: "مدیر چاپخانه",
-    description: "دیدن داشبورد، کاربران و مدیریت مشتریان",
+    description: "دیدن داشبورد و کاربران؛ مدیریت مشتریان، کالاها و پیش‌فاکتورها",
     permissions: [
       "dashboard.view",
       "users.view",
@@ -57,12 +59,19 @@ export const DEFAULT_ROLES = [
       "customers.manage",
       "catalog.view",
       "catalog.manage",
+      "quotes.view",
+      "quotes.manage",
     ] as PermissionKey[],
   },
   {
     key: SYSTEM_ROLE_KEYS.operator,
     name: "اپراتور",
-    description: "دیدن داشبورد، مشتریان و کالاها",
-    permissions: ["dashboard.view", "customers.view", "catalog.view"] as PermissionKey[],
+    description: "دیدن داشبورد، مشتریان، کالاها و پیش‌فاکتورها",
+    permissions: [
+      "dashboard.view",
+      "customers.view",
+      "catalog.view",
+      "quotes.view",
+    ] as PermissionKey[],
   },
 ] as const;

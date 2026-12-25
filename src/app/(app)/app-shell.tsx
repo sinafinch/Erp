@@ -12,11 +12,17 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
   if (hasPermission(user.permissions, "catalog.view")) {
     items.push({ href: "/catalog", label: "کالاها و قیمت‌ها" });
   }
+  if (hasPermission(user.permissions, "quotes.view")) {
+    items.push({ href: "/quotes", label: "پیش‌فاکتورها" });
+  }
   if (hasPermission(user.permissions, "users.view")) {
     items.push({ href: "/users", label: "کاربران" });
   }
   if (hasPermission(user.permissions, "roles.view")) {
     items.push({ href: "/roles", label: "نقش‌ها و دسترسی‌ها" });
+  }
+  if (hasPermission(user.permissions, "quotes.manage")) {
+    items.push({ href: "/settings", label: "تنظیمات" });
   }
   items.push({ href: "/account", label: "حساب من" });
 
