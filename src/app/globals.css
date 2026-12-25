@@ -1620,3 +1620,140 @@ p {
 .job-edit-card {
   background: var(--surface-soft);
 }
+
+/* ---------- pre-press files ---------- */
+
+.alert-warning {
+  background: #fff4e0;
+  color: #8a5a00;
+  border: 1px solid #f2d9a6;
+}
+
+.job-file-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.files-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 20px;
+  align-items: start;
+}
+
+.file-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px 16px;
+  background: var(--surface-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.file-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.file-title {
+  margin: 0 0 2px;
+  font-size: 15px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.file-version-table td {
+  vertical-align: top;
+  padding: 9px 8px;
+  font-size: 13.5px;
+}
+
+.file-version-table th {
+  padding: 9px 8px;
+}
+
+.version-note {
+  max-width: 200px;
+  overflow-wrap: anywhere;
+}
+
+.version-actions {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.version-actions .alert {
+  margin: 0;
+  padding: 6px 8px;
+  font-size: 12px;
+}
+
+.upload-form {
+  gap: 12px;
+}
+
+.upload-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.progress {
+  height: 10px;
+  border-radius: 999px;
+  background: #e6edf3;
+  overflow: hidden;
+}
+
+.progress-bar {
+  height: 100%;
+  background: var(--primary);
+  border-radius: 999px;
+  transition: width 0.15s linear;
+}
+
+.proof-form {
+  gap: 8px;
+}
+
+.proof-form .alert {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 13px;
+}
+
+.proof-reject {
+  border-top: 1px dashed var(--border);
+  padding-top: 12px;
+}
+
+@media (max-width: 1000px) {
+  .files-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.file-version-table {
+  min-width: 540px;
+}
+
+.version-file {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+.file-version-table .btn,
+.version-actions .btn {
+  white-space: nowrap;
+}

@@ -8,6 +8,7 @@ import { listRoles, listUsers } from "@/modules/auth/service";
 import { formatNumber } from "@/modules/catalog/format";
 import { getCatalogStats, type CatalogStats } from "@/modules/catalog/service";
 import { getCustomerStats } from "@/modules/customers/service";
+import { getAwaitingProofCount } from "@/modules/files/service";
 import { getOrderStats, type OrderStats } from "@/modules/orders/service";
 import { getQuoteStats, type QuoteStats } from "@/modules/quotes/service";
 import { currencyLabel } from "@/modules/settings/service";
@@ -21,7 +22,7 @@ const MODULES = [
   { title: "کالاها و خدمات پایه و لیست قیمت", ready: true },
   { title: "پیش‌فاکتور و قیمت‌گذاری", ready: true },
   { title: "سفارش‌ها و کارها", ready: true },
-  { title: "پیش از چاپ و مدیریت فایل‌ها", ready: false },
+  { title: "پیش از چاپ و مدیریت فایل‌ها", ready: true },
   { title: "مراحل تولید و زمان‌بندی", ready: false },
   { title: "انبار", ready: false },
   { title: "خرید و تأمین‌کنندگان", ready: false },
@@ -44,6 +45,8 @@ export default async function DashboardPage({
   const canSeeQuotes = hasPermission(user.permissions, "quotes.view");
   const canSeeOrders = hasPermission(user.permissions, "orders.view");
   const canSeeMyJobs = hasPermission(user.permissions, "jobs.update_status");
+  const canSeeFiles = hasPermission(user.permissions, "files.view");
+  const canApproveProof = hasPermission(user.permissions, "prepress.approve");
 
   const db = await getDb();
 
@@ -65,6 +68,11 @@ export default async function DashboardPage({
   let orderStats: OrderStats | null = null;
   if (canSeeOrders) {
     orderStats = await getOrderStats(db);
+  }
+
+  let awaitingProofCount: number | null = null;
+  if (canSeeFiles) {
+    awaitingProofCount = await getAwaitingProofCount(db);
   }
 
   let activeUsers = 0;
@@ -178,6 +186,18 @@ export default async function DashboardPage({
         </section>
       )}
 
+      {awaitingProofCount !== null && (
+        <section className="stack">
+          <h2 className="section-title">فایل‌ها و پیش از چاپ</h2>
+          <div className="stats">
+            <div className="card stat">
+              <span className="stat-label">فایل‌های در انتظار تأیید نمونه</span>
+              <strong className="stat-value">{toPersianDigits(awaitingProofCount)}</strong>
+            </div>
+          </div>
+        </section>
+      )}
+
       {canSeeUsers && (
         <section className="stats">
           <div className="card stat">
@@ -237,6 +257,11 @@ export default async function DashboardPage({
         {canSeeMyJobs && (
           <Link className="btn btn-secondary" href="/jobs">
             کارهای من
+          </Link>
+        )}
+        {canApproveProof && (
+          <Link className="btn btn-secondary" href="/files/pending">
+            تأیید نمونه‌ها
           </Link>
         )}
         {canSeeUsers && (

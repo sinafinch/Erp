@@ -9,7 +9,7 @@ import * as service from "./service";
 import { jobStatusLabel, orderStatusLabel } from "./status";
 import { parseConvertJobsJson, parseOrderJobsJson } from "./validation";
 
-export type ActionState = { error?: string; success?: string };
+export type ActionState = { error?: string; success?: string; warning?: string };
 
 const GENERIC_ERROR = "خطای غیرمنتظره رخ داد. دوباره تلاش کنید.";
 
@@ -108,6 +108,7 @@ export async function changeJobStatusAction(
       success: result.orderChanged
         ? `وضعیت کار به «${jobStatusLabel(result.jobStatus)}» تغییر کرد. وضعیت سفارش: «${orderStatusLabel(result.orderStatus)}».`
         : `وضعیت کار به «${jobStatusLabel(result.jobStatus)}» تغییر کرد.`,
+      warning: result.warning ?? undefined,
     };
   } catch (error) {
     return fail(error);

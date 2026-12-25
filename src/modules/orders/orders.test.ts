@@ -745,7 +745,7 @@ describe("job status, derived order status and history", () => {
       status: "ready_print",
       note: "برش شروع شد",
     });
-    expect(step1).toEqual({ jobStatus: "ready_print", orderStatus: "ready_print", orderChanged: true });
+    expect(step1).toMatchObject({ jobStatus: "ready_print", orderStatus: "ready_print", orderChanged: true });
 
     let order = (await svc.getOrder(db, flow.orderId))!;
     expect(order.status).toBe("ready_print");
@@ -764,16 +764,18 @@ describe("job status, derived order status and history", () => {
     expect(job2.history[0]).toMatchObject({
       fromStatus: "pending",
       toStatus: "ready_print",
-      note: "برش شروع شد",
       changedByName: "اپراتور تست",
     });
+    // no approved file exists in this test: the history note carries the warning
+    expect(job2.history[0].note).toContain("برش شروع شد");
+    expect(job2.history[0].note).toContain("بدون فایل تأییدشده");
 
     // moving the other job to the same stage does not change the order status
     const step2 = await svc.changeJobStatus(db, admin, flow.job1Id, {
       status: "ready_print",
       note: "",
     });
-    expect(step2).toEqual({ jobStatus: "ready_print", orderStatus: "ready_print", orderChanged: false });
+    expect(step2).toMatchObject({ jobStatus: "ready_print", orderStatus: "ready_print", orderChanged: false });
     // same status again
     await expectAppError(
       svc.changeJobStatus(db, admin, flow.job1Id, { status: "ready_print", note: "" }),
@@ -785,24 +787,23 @@ describe("job status, derived order status and history", () => {
       status: "printing",
       note: "شروع چاپ",
     });
-    expect(step3).toEqual({ jobStatus: "printing", orderStatus: "in_production", orderChanged: true });
+    expect(step3).toMatchObject({ jobStatus: "printing", orderStatus: "in_production", orderChanged: true });
 
     // operator moves their own job forward: printing, then postpress
     const step4 = await svc.changeJobStatus(db, operator, flow.job2Id, { status: "printing", note: "" });
-    expect(step4).toEqual({ jobStatus: "printing", orderStatus: "in_production", orderChanged: false });
+    expect(step4).toMatchObject({ jobStatus: "printing", orderStatus: "in_production", orderChanged: false });
     const step5 = await svc.changeJobStatus(db, operator, flow.job2Id, {
       status: "postpress",
       note: "سلفون مات انجام شد",
     });
-    expect(step5).toEqual({ jobStatus: "postpress", orderStatus: "in_production", orderChanged: false });
+    expect(step5).toMatchObject({ jobStatus: "postpress", orderStatus: "in_production", orderChanged: false });
 
     // first job ready for delivery, second still in postpress → order stays in production
     const step6 = await svc.changeJobStatus(db, admin, flow.job1Id, {
       status: "ready_delivery",
       note: "",
     });
-    expect(step6).toEqual({
-      jobStatus: "ready_delivery",
+    expect(step6).toMatchObject({ jobStatus: "ready_delivery",
       orderStatus: "in_production",
       orderChanged: false,
     });
@@ -812,16 +813,14 @@ describe("job status, derived order status and history", () => {
       status: "ready_delivery",
       note: "",
     });
-    expect(step7).toEqual({
-      jobStatus: "ready_delivery",
+    expect(step7).toMatchObject({ jobStatus: "ready_delivery",
       orderStatus: "ready_delivery",
       orderChanged: true,
     });
 
     // delivering one job does not deliver the order
     const step8 = await svc.changeJobStatus(db, admin, flow.job1Id, { status: "delivered", note: "" });
-    expect(step8).toEqual({
-      jobStatus: "delivered",
+    expect(step8).toMatchObject({ jobStatus: "delivered",
       orderStatus: "ready_delivery",
       orderChanged: false,
     });
@@ -833,7 +832,7 @@ describe("job status, derived order status and history", () => {
 
     // delivering the last job delivers the order
     const step9 = await svc.changeJobStatus(db, operator, flow.job2Id, { status: "delivered", note: "" });
-    expect(step9).toEqual({ jobStatus: "delivered", orderStatus: "delivered", orderChanged: true });
+    expect(step9).toMatchObject({ jobStatus: "delivered", orderStatus: "delivered", orderChanged: true });
 
     order = (await svc.getOrder(db, flow.orderId))!;
     expect(order.status).toBe("delivered");
@@ -1029,7 +1028,7 @@ describe("cancelling", () => {
       status: "cancelled",
       note: "",
     });
-    expect(second).toEqual({ jobStatus: "cancelled", orderStatus: "cancelled", orderChanged: true });
+    expect(second).toMatchObject({ jobStatus: "cancelled", orderStatus: "cancelled", orderChanged: true });
 
     const after = (await svc.getOrder(db, created.id))!;
     expect(after.status).toBe("cancelled");

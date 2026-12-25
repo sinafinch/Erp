@@ -14,6 +14,9 @@ export const PERMISSIONS = [
   { key: "orders.view", label: "دیدن سفارش‌ها و کارها" },
   { key: "orders.manage", label: "ساختن سفارش، تبدیل پیش‌فاکتور و مدیریت کارها" },
   { key: "jobs.update_status", label: "تغییر وضعیت کارهای خودم" },
+  { key: "files.view", label: "دیدن و دانلود فایل‌های کار" },
+  { key: "files.manage", label: "بارگذاری و مدیریت فایل‌های کار" },
+  { key: "prepress.approve", label: "تأیید نمونه و نسخه‌ی فایل‌ها" },
 ] as const;
 
 export type PermissionKey = (typeof PERMISSIONS)[number]["key"];
@@ -67,6 +70,9 @@ export const DEFAULT_ROLES = [
       "orders.view",
       "orders.manage",
       "jobs.update_status",
+      "files.view",
+      "files.manage",
+      "prepress.approve",
     ] as PermissionKey[],
   },
   {
@@ -80,6 +86,8 @@ export const DEFAULT_ROLES = [
       "quotes.view",
       "orders.view",
       "jobs.update_status",
+      "files.view",
+      "files.manage",
     ] as PermissionKey[],
   },
 ] as const;

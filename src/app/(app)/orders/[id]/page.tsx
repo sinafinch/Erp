@@ -5,6 +5,7 @@ import { getDb } from "@/db/client";
 import { formatDateTime, formatJalaliDate, toPersianDigits } from "@/lib/format";
 import { requirePermission } from "@/modules/auth/guard";
 import { hasPermission } from "@/modules/auth/permissions";
+import { listApprovedFileJobIds } from "@/modules/files/service";
 import { CancelOrderButton } from "@/modules/orders/components/cancel-order-button";
 import { JobStatusForm } from "@/modules/orders/components/job-status-form";
 import {
@@ -37,10 +38,17 @@ export default async function OrderDetailPage({
   const actor = await requirePermission("orders.view");
   const canManage = hasPermission(actor.permissions, "orders.manage");
   const canOwnJobs = hasPermission(actor.permissions, "jobs.update_status");
+  const canSeeFiles = hasPermission(actor.permissions, "files.view");
 
   const db = await getDb();
   const order = await getOrder(db, id);
   if (!order) notFound();
+  const approvedJobIds = canSeeFiles
+    ? await listApprovedFileJobIds(
+        db,
+        order.jobs.map((job) => job.id),
+      )
+    : new Set<string>();
 
   const jobCount = order.jobs.length;
   const deliveredCount = order.jobs.filter((job) => job.status === "delivered").length;
@@ -205,6 +213,19 @@ export default async function OrderDetailPage({
                     مسئول: <strong>{job.assigneeName ?? "بدون مسئول"}</strong>
                   </span>
                 </div>
+
+                {canSeeFiles && (
+                  <div className="job-file-row">
+                    <Link className="btn btn-secondary btn-small" href={`/jobs/${job.id}/files`}>
+                      فایل‌ها و تأیید نمونه
+                    </Link>
+                    {!approvedJobIds.has(job.id) && (
+                      <span className="muted small">
+                        بدون فایل تأییدشده؛ «آماده‌ی چاپ» با هشدار ثبت می‌شود.
+                      </span>
+                    )}
+                  </div>
+                )}
 
                 {job.note && <p className="job-note">یادداشت: {job.note}</p>}
 

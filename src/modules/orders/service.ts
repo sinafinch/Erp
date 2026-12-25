@@ -21,6 +21,7 @@ import { hasPermission } from "../auth/permissions";
 import { users } from "../auth/schema";
 import { customers } from "../customers/schema";
 import { toLatinDigits } from "../customers/validation";
+import { hasApprovedVersionForJob } from "../files/service";
 import { getQuote } from "../quotes/service";
 import { quotes, quoteStatusHistory } from "../quotes/schema";
 import {
@@ -460,7 +461,13 @@ export type JobStatusChangeResult = {
   jobStatus: JobStatus;
   orderStatus: OrderStatus;
   orderChanged: boolean;
+  /** Set when the job moved to «آماده‌ی چاپ» without an approved file version. */
+  warning: string | null;
 };
+
+export const READY_PRINT_WARNING =
+  "این کار فایل تأییدشده‌ای ندارد. تغییر وضعیت ثبت شد و هشدار در سابقه‌ی کار آمد.";
+export const READY_PRINT_WARNING_NOTE = "بدون فایل تأییدشده";
 
 /**
  * Changes the status of one job and records it in the job history.
@@ -508,6 +515,18 @@ export async function changeJobStatus(
 
   const note = validateJobNote(raw.note ?? "");
 
+  // Link with pre-press files: «آماده‌ی چاپ» is allowed without an approved
+  // file, but the change is flagged as a warning in the job history.
+  let warning: string | null = null;
+  if (status === "ready_print" && !(await hasApprovedVersionForJob(db, jobId))) {
+    warning = READY_PRINT_WARNING;
+  }
+  const historyNote = warning
+    ? note
+      ? `${READY_PRINT_WARNING_NOTE} — ${note}`.slice(0, 500)
+      : READY_PRINT_WARNING_NOTE
+    : note;
+
   return db.transaction(async (tx) => {
     await tx
       .update(jobs)
@@ -518,7 +537,7 @@ export async function changeJobStatus(
       jobId,
       fromStatus: from,
       toStatus: status,
-      note,
+      note: historyNote,
       changedBy: actor.id,
       changedByName: actor.fullName,
     });
@@ -551,7 +570,7 @@ export async function changeJobStatus(
       });
     }
 
-    return { jobStatus: status, orderStatus: derived, orderChanged };
+    return { jobStatus: status, orderStatus: derived, orderChanged, warning };
   });
 }
 

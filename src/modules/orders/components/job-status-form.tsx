@@ -54,6 +54,11 @@ export function JobStatusForm({ jobId, status }: Props) {
           {state.success}
         </p>
       )}
+      {state.warning && (
+        <p className="alert alert-warning job-form-msg" role="status">
+          {state.warning}
+        </p>
+      )}
     </form>
   );
 }

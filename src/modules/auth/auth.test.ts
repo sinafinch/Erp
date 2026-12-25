@@ -192,6 +192,8 @@ describe("users", () => {
       "quotes.view",
       "orders.view",
       "jobs.update_status",
+      "files.view",
+      "files.manage",
     ]);
   });
 
