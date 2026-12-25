@@ -6,6 +6,9 @@ import { NavLinks, type NavItem } from "./nav-links";
 
 export function AppShell({ user, children }: { user: SessionUser; children: ReactNode }) {
   const items: NavItem[] = [{ href: "/", label: "داشبورد" }];
+  if (hasPermission(user.permissions, "customers.view")) {
+    items.push({ href: "/customers", label: "مشتریان" });
+  }
   if (hasPermission(user.permissions, "users.view")) {
     items.push({ href: "/users", label: "کاربران" });
   }

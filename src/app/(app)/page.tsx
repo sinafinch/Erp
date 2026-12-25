@@ -5,13 +5,14 @@ import { toPersianDigits } from "@/lib/format";
 import { requireUser } from "@/modules/auth/guard";
 import { hasPermission } from "@/modules/auth/permissions";
 import { listRoles, listUsers } from "@/modules/auth/service";
+import { getCustomerStats } from "@/modules/customers/service";
 
 export const metadata: Metadata = { title: "داشبورد" };
 
 /** Roadmap of all sections, in build order. */
 const MODULES = [
   { title: "ورود، کاربران و نقش‌ها", ready: true },
-  { title: "مشتریان و مخاطبان", ready: false },
+  { title: "مشتریان و مخاطبان", ready: true },
   { title: "کالاها و خدمات پایه و لیست قیمت", ready: false },
   { title: "پیش‌فاکتور و قیمت‌گذاری", ready: false },
   { title: "سفارش‌ها و کارها", ready: false },
@@ -32,12 +33,19 @@ export default async function DashboardPage({
   const user = await requireUser();
   const { denied } = await searchParams;
 
+  const canSeeCustomers = hasPermission(user.permissions, "customers.view");
   const canSeeUsers = hasPermission(user.permissions, "users.view");
+
+  const db = await getDb();
+
+  let customerStats: { total: number; active: number; newLast30Days: number } | null = null;
+  if (canSeeCustomers) {
+    customerStats = await getCustomerStats(db);
+  }
+
   let activeUsers = 0;
   let roleCount = 0;
-
   if (canSeeUsers) {
-    const db = await getDb();
     const [usersList, rolesList] = await Promise.all([listUsers(db), listRoles(db)]);
     activeUsers = usersList.filter((u) => u.isActive).length;
     roleCount = rolesList.length;
@@ -57,6 +65,26 @@ export default async function DashboardPage({
         <p className="alert alert-error" role="alert">
           شما به این بخش دسترسی ندارید.
         </p>
+      )}
+
+      {customerStats && (
+        <section className="stack">
+          <h2 className="section-title">مشتریان</h2>
+          <div className="stats">
+            <div className="card stat">
+              <span className="stat-label">کل مشتریان</span>
+              <strong className="stat-value">{toPersianDigits(customerStats.total)}</strong>
+            </div>
+            <div className="card stat">
+              <span className="stat-label">مشتریان فعال</span>
+              <strong className="stat-value">{toPersianDigits(customerStats.active)}</strong>
+            </div>
+            <div className="card stat">
+              <span className="stat-label">مشتریان تازه (۳۰ روز اخیر)</span>
+              <strong className="stat-value">{toPersianDigits(customerStats.newLast30Days)}</strong>
+            </div>
+          </div>
+        </section>
       )}
 
       {canSeeUsers && (
@@ -94,18 +122,23 @@ export default async function DashboardPage({
         </ol>
       </section>
 
-      {canSeeUsers && (
-        <div className="quick-links">
+      <div className="quick-links">
+        {canSeeCustomers && (
+          <Link className="btn btn-primary" href="/customers">
+            مدیریت مشتریان
+          </Link>
+        )}
+        {canSeeUsers && (
           <Link className="btn btn-secondary" href="/users">
             مدیریت کاربران
           </Link>
-          {hasPermission(user.permissions, "roles.view") && (
-            <Link className="btn btn-secondary" href="/roles">
-              نقش‌ها و دسترسی‌ها
-            </Link>
-          )}
-        </div>
-      )}
+        )}
+        {hasPermission(user.permissions, "roles.view") && (
+          <Link className="btn btn-secondary" href="/roles">
+            نقش‌ها و دسترسی‌ها
+          </Link>
+        )}
+      </div>
     </div>
   );
 }

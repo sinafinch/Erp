@@ -6,6 +6,7 @@ import {
 } from "../modules/auth/service";
 import { SYSTEM_ROLE_KEYS } from "../modules/auth/permissions";
 import { users } from "../modules/auth/schema";
+import { ensureDefaultCustomerTags } from "../modules/customers/service";
 import type { Db } from "./client";
 
 export type SeedOptions = {
@@ -20,6 +21,7 @@ export type SeedOptions = {
  */
 export async function seed(db: Db, options: SeedOptions): Promise<string[]> {
   const messages = await ensureDefaultRoles(db);
+  messages.push(...(await ensureDefaultCustomerTags(db)));
 
   const [row] = await db.select({ n: count() }).from(users);
   if (Number(row?.n ?? 0) > 0) {
