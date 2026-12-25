@@ -194,6 +194,8 @@ describe("users", () => {
       "jobs.update_status",
       "files.view",
       "files.manage",
+      "production.view",
+      "production.update_own_stage",
     ]);
   });
 

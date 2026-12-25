@@ -6,3 +6,4 @@ export * from "../modules/catalog/schema";
 export * from "../modules/quotes/schema";
 export * from "../modules/orders/schema";
 export * from "../modules/files/schema";
+export * from "../modules/production/schema";

@@ -10,6 +10,9 @@ import { formatRunSize, jobSpecSummary, jobStatusBadgeClass } from "@/modules/or
 import { listMyJobs, type MyJobsFilter } from "@/modules/orders/service";
 import { JOB_STATUSES, jobStatusLabel, orderStatusLabel } from "@/modules/orders/status";
 import { formatQuantity } from "@/modules/quotes/format";
+import { formatTimeRange, stageStatusBadgeClass } from "@/modules/production/format";
+import { listMyStages, type MyStages, type ScheduleStageItem } from "@/modules/production/service";
+import { stageStatusLabel } from "@/modules/production/status";
 
 export const metadata: Metadata = { title: "کارهای من" };
 
@@ -20,6 +23,89 @@ function pick(params: RawSearchParams, key: string): string {
   if (typeof value === "string") return value;
   if (Array.isArray(value)) return value[0] ?? "";
   return "";
+}
+
+function StageList({ title, tone, items }: { title: string; tone?: "red"; items: ScheduleStageItem[] }) {
+  if (items.length === 0) return null;
+  return (
+    <div className="stack">
+      <h3 className="stage-group-title">
+        {title}
+        {tone === "red" ? (
+          <span className="badge badge-red">{toPersianDigits(items.length)} دیرکرد</span>
+        ) : (
+          <span className="badge badge-gray">{toPersianDigits(items.length)} مرحله</span>
+        )}
+      </h3>
+      <div className="table-wrap">
+        <table className="table schedule-table">
+          <thead>
+            <tr>
+              <th>زمان</th>
+              <th>مرحله</th>
+              <th>کار و سفارش</th>
+              <th>مشتری</th>
+              <th>وضعیت</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((stage) => (
+              <tr key={stage.id} className={stage.isOverdue ? "overdue-row" : undefined}>
+                <td>{formatTimeRange(stage.plannedStart, stage.plannedEnd)}</td>
+                <td>
+                  <span className="line-desc">{stage.name}</span>
+                  <span className="item-sub">{stage.stationName}</span>
+                </td>
+                <td>
+                  <Link className="line-desc link" href={`/jobs/${stage.jobId}/production`}>
+                    {stage.jobDescription}
+                  </Link>
+                  <span className="item-sub">
+                    <Link className="link code-cell" href={`/orders/${stage.orderId}`}>
+                      {stage.orderNumber}
+                    </Link>
+                  </span>
+                </td>
+                <td>{stage.customerName}</td>
+                <td>
+                  <div className="badge-row">
+                    <span className={stageStatusBadgeClass(stage.status)}>
+                      {stageStatusLabel(stage.status)}
+                    </span>
+                    {stage.isOverdue && <span className="badge badge-red">دیرکرد</span>}
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function MyStagesCard({ stages }: { stages: MyStages }) {
+  const total = stages.overdue.length + stages.today.length + stages.tomorrow.length;
+  return (
+    <section className="card">
+      <div className="card-head">
+        <h2 className="card-title">مراحل تولید من</h2>
+        <span className="badge badge-gray">{toPersianDigits(total)} مرحله باز</span>
+      </div>
+      {total === 0 ? (
+        <p className="muted">
+          مرحله‌ی تولیدی برای امروز، فردا یا دیرکرد به شما سپرده نشده است. مسئول مرحله‌ها را مدیر
+          تولید در «مسیر تولید» هر کار تعیین می‌کند.
+        </p>
+      ) : (
+        <div className="stack">
+          <StageList title="دیرکرد" tone="red" items={stages.overdue} />
+          <StageList title="امروز" items={stages.today} />
+          <StageList title="فردا" items={stages.tomorrow} />
+        </div>
+      )}
+    </section>
+  );
 }
 
 export default async function MyJobsPage({
@@ -39,6 +125,8 @@ export default async function MyJobsPage({
   const result = await listMyJobs(db, user.id, statusParam);
   const filter: MyJobsFilter = result.filter;
   const hasFilter = filter !== "open";
+  const canSeeProduction = hasPermission(user.permissions, "production.view");
+  const myStages: MyStages | null = canSeeProduction ? await listMyStages(db, user.id) : null;
 
   return (
     <div className="stack-lg">
@@ -66,6 +154,8 @@ export default async function MyJobsPage({
           <strong className="stat-value">{toPersianDigits(result.overdueCount)}</strong>
         </div>
       </div>
+
+      {myStages && <MyStagesCard stages={myStages} />}
 
       <form method="get" action="/jobs" className="card filters">
         <label className="field">

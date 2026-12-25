@@ -1,0 +1,1650 @@
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  ne,
+  notInArray,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import type { Db } from "../../db/client";
+import { addDaysIso, isIsoDate, toPersianDigits, todayIsoDate } from "../../lib/format";
+import { AppError } from "../auth/errors";
+import { hasPermission } from "../auth/permissions";
+import { users } from "../auth/schema";
+import { customers } from "../customers/schema";
+import { jobs } from "../orders/schema";
+import { orders } from "../orders/schema";
+import { jobStatusLabel, type JobStatus, type OrderStatus } from "../orders/status";
+import {
+  autoScheduleChain,
+  findConflicts,
+  formatTehranTime,
+  isStageOverdue,
+  nextStageSuggestion,
+  rangesOverlap,
+  roundUpToStep,
+  tehranDayRange,
+  toTehranDate,
+  weekdayLabel,
+} from "./schedule";
+import {
+  jobStageHistory,
+  jobStages,
+  productionStations,
+  productionTemplates,
+  productionTemplateStages,
+} from "./schema";
+import {
+  canChangeStageStatus,
+  isStageStatus,
+  stageStatusLabel,
+  type StageStatus,
+  type StationKind,
+} from "./status";
+import {
+  validateStageInput,
+  validateStageNote,
+  validateStationInput,
+  validateTemplateInput,
+  type StageFormRaw,
+  type TemplateStageRaw,
+} from "./validation";
+
+/** Actor of the production module: the signed-in user together with the permission keys. */
+export type ProductionActor = { id: string; fullName: string; permissions: readonly string[] };
+
+// ---------- types ----------
+
+export type StationItem = {
+  id: string;
+  name: string;
+  kind: StationKind;
+  isActive: boolean;
+  usageCount: number;
+};
+
+export type TemplateStageItem = {
+  id: string;
+  position: number;
+  name: string;
+  stationId: string;
+  stationName: string;
+  stationKind: StationKind;
+  durationMinutes: number;
+};
+
+export type TemplateItem = {
+  id: string;
+  name: string;
+  description: string | null;
+  totalMinutes: number;
+  stages: TemplateStageItem[];
+  updatedAt: Date;
+};
+
+export type StageHistoryEntry = {
+  id: string;
+  fromStatus: string | null;
+  toStatus: string | null;
+  summary: string;
+  changedByName: string | null;
+  changedAt: Date;
+};
+
+export type StageItem = {
+  id: string;
+  jobId: string;
+  position: number;
+  name: string;
+  stationId: string;
+  stationName: string;
+  stationKind: StationKind;
+  assigneeId: string | null;
+  assigneeName: string | null;
+  durationMinutes: number;
+  plannedStart: Date | null;
+  plannedEnd: Date | null;
+  actualStart: Date | null;
+  actualEnd: Date | null;
+  status: StageStatus;
+  note: string | null;
+  isOverdue: boolean;
+  conflictIds: string[];
+  history: StageHistoryEntry[];
+};
+
+export type JobConflictSummary = {
+  stageId: string;
+  stageName: string;
+  otherStageName: string;
+  otherOrderNumber: string;
+  otherJobDescription: string;
+  stationName: string;
+};
+
+export type JobProductionDetail = {
+  jobId: string;
+  orderId: string;
+  orderNumber: string;
+  customerName: string;
+  deliveryDate: string;
+  jobDescription: string;
+  jobStatus: JobStatus;
+  isClosed: boolean;
+  stages: StageItem[];
+  conflicts: JobConflictSummary[];
+};
+
+export type StageConflict = {
+  stageId: string;
+  stageName: string;
+  jobId: string;
+  jobDescription: string;
+  orderNumber: string;
+  stationId: string;
+  stationName: string;
+  plannedStart: Date;
+  plannedEnd: Date;
+};
+
+export type ScheduleStageItem = {
+  id: string;
+  jobId: string;
+  orderId: string;
+  orderNumber: string;
+  jobDescription: string;
+  customerName: string;
+  deliveryDate: string;
+  name: string;
+  stationId: string;
+  stationName: string;
+  assigneeName: string | null;
+  durationMinutes: number;
+  plannedStart: Date | null;
+  plannedEnd: Date | null;
+  actualStart: Date | null;
+  actualEnd: Date | null;
+  status: StageStatus;
+  isOverdue: boolean;
+  conflictIds: string[];
+};
+
+export type ScheduleStationGroup = {
+  stationId: string;
+  stationName: string;
+  stationKind: StationKind;
+  isActive: boolean;
+  stages: ScheduleStageItem[];
+  conflictPairs: Array<{ aId: string; bId: string }>;
+};
+
+export type DailySchedule = {
+  date: string;
+  totalStages: number;
+  overdueCount: number;
+  groups: ScheduleStationGroup[];
+};
+
+export type WeekDaySummary = {
+  date: string;
+  weekday: string;
+  stageCount: number;
+  overdueCount: number;
+  stations: Array<{ stationName: string; count: number }>;
+};
+
+export type WeekSchedule = { startDate: string; days: WeekDaySummary[] };
+
+export type MyStages = {
+  today: ScheduleStageItem[];
+  tomorrow: ScheduleStageItem[];
+  overdue: ScheduleStageItem[];
+};
+
+export type ProductionStats = {
+  todayStages: number;
+  overdueStages: number;
+  activeJobs: number;
+};
+
+// ---------- helpers ----------
+
+function assertManage(actor: ProductionActor): void {
+  if (!hasPermission(actor.permissions, "production.manage")) {
+    throw new AppError("شما به این کار دسترسی ندارید.");
+  }
+}
+
+/** Case-insensitive duplicate name check (Persian names are often typed with different spacing). */
+function normalizeName(name: string): string {
+  return name.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+function formatSlot(start: Date, end: Date): string {
+  return `${formatTehranTime(start)} تا ${formatTehranTime(end)}`;
+}
+
+type JobContext = {
+  jobId: string;
+  orderId: string;
+  orderNumber: string;
+  customerName: string;
+  deliveryDate: string;
+  jobDescription: string;
+  jobStatus: JobStatus;
+  orderStatus: OrderStatus;
+  cancelledManually: boolean;
+};
+
+async function loadJobContext(db: Db, jobId: string): Promise<JobContext> {
+  const [row] = await db
+    .select({
+      jobId: jobs.id,
+      orderId: orders.id,
+      orderNumber: orders.number,
+      customerName: customers.name,
+      deliveryDate: orders.deliveryDate,
+      jobDescription: jobs.description,
+      jobStatus: jobs.status,
+      orderStatus: orders.status,
+      cancelledManually: orders.cancelledManually,
+    })
+    .from(jobs)
+    .innerJoin(orders, eq(jobs.orderId, orders.id))
+    .innerJoin(customers, eq(orders.customerId, customers.id))
+    .where(eq(jobs.id, jobId))
+    .limit(1);
+  if (!row) throw new AppError("کار پیدا نشد.");
+  return {
+    ...row,
+    jobStatus: row.jobStatus as JobStatus,
+    orderStatus: row.orderStatus as OrderStatus,
+  };
+}
+
+/** A closed job or order does not accept route changes. */
+function assertRouteEditable(ctx: { jobStatus: string; orderStatus: string }): void {
+  if (ctx.orderStatus === "cancelled") throw new AppError("این سفارش لغو شده است.");
+  if (ctx.jobStatus === "delivered" || ctx.jobStatus === "cancelled") {
+    throw new AppError("کار تحویل‌شده یا لغو‌شده قابل تغییر نیست.");
+  }
+  if (ctx.orderStatus === "delivered") throw new AppError("سفارش تحویل‌شده قابل تغییر نیست.");
+}
+
+function isContextClosed(ctx: { jobStatus: string; orderStatus: string }): boolean {
+  return (
+    ctx.orderStatus === "cancelled" ||
+    ctx.jobStatus === "delivered" ||
+    ctx.jobStatus === "cancelled" ||
+    ctx.orderStatus === "delivered"
+  );
+}
+
+type StageRow = typeof jobStages.$inferSelect;
+
+async function loadStageContext(db: Db, stageId: string) {
+  const [row] = await db
+    .select({
+      stage: jobStages,
+      stationName: productionStations.name,
+      jobId: jobs.id,
+      orderId: orders.id,
+      orderNumber: orders.number,
+      customerName: customers.name,
+      deliveryDate: orders.deliveryDate,
+      jobDescription: jobs.description,
+      jobStatus: jobs.status,
+      orderStatus: orders.status,
+      cancelledManually: orders.cancelledManually,
+    })
+    .from(jobStages)
+    .innerJoin(productionStations, eq(jobStages.stationId, productionStations.id))
+    .innerJoin(jobs, eq(jobStages.jobId, jobs.id))
+    .innerJoin(orders, eq(jobs.orderId, orders.id))
+    .innerJoin(customers, eq(orders.customerId, customers.id))
+    .where(eq(jobStages.id, stageId))
+    .limit(1);
+  if (!row) throw new AppError("مرحله پیدا نشد.");
+  return {
+    stage: row.stage as StageRow,
+    stationName: row.stationName,
+    jobId: row.jobId,
+    orderId: row.orderId,
+    orderNumber: row.orderNumber,
+    customerName: row.customerName,
+    deliveryDate: row.deliveryDate,
+    jobDescription: row.jobDescription,
+    jobStatus: row.jobStatus as JobStatus,
+    orderStatus: row.orderStatus as OrderStatus,
+    cancelledManually: row.cancelledManually,
+  };
+}
+
+type ConflictCandidate = {
+  key: string;
+  stationId: string;
+  plannedStart: Date | null;
+  plannedEnd: Date | null;
+};
+
+/**
+ * Finds planned stages of other works that overlap a candidate on the same
+ * station. Done stages are ignored. Conflicts are warnings, nothing is blocked.
+ */
+async function findStageConflicts(
+  db: Db,
+  candidates: ConflictCandidate[],
+  excludeStageIds: string[],
+): Promise<Map<string, StageConflict[]>> {
+  const result = new Map<string, StageConflict[]>();
+  const withTimes = candidates.filter(
+    (candidate): candidate is ConflictCandidate & { plannedStart: Date; plannedEnd: Date } =>
+      candidate.plannedStart !== null && candidate.plannedEnd !== null,
+  );
+  if (withTimes.length === 0) return result;
+
+  const stationIds = [...new Set(withTimes.map((candidate) => candidate.stationId))];
+  const minStart = new Date(Math.min(...withTimes.map((candidate) => candidate.plannedStart.getTime())));
+  const maxEnd = new Date(Math.max(...withTimes.map((candidate) => candidate.plannedEnd.getTime())));
+
+  const conditions: SQL[] = [
+    inArray(jobStages.stationId, stationIds),
+    ne(jobStages.status, "done"),
+    isNotNull(jobStages.plannedStart),
+    isNotNull(jobStages.plannedEnd),
+    lt(jobStages.plannedStart, maxEnd),
+    gt(jobStages.plannedEnd, minStart),
+  ];
+  if (excludeStageIds.length > 0) {
+    conditions.push(notInArray(jobStages.id, excludeStageIds));
+  }
+
+  const rows = await db
+    .select({
+      stage: jobStages,
+      stationName: productionStations.name,
+      jobId: jobs.id,
+      jobDescription: jobs.description,
+      orderNumber: orders.number,
+    })
+    .from(jobStages)
+    .innerJoin(productionStations, eq(jobStages.stationId, productionStations.id))
+    .innerJoin(jobs, eq(jobStages.jobId, jobs.id))
+    .innerJoin(orders, eq(jobs.orderId, orders.id))
+    .where(and(...conditions));
+
+  for (const candidate of withTimes) {
+    const list: StageConflict[] = [];
+    for (const row of rows) {
+      if (row.stage.stationId !== candidate.stationId) continue;
+      if (row.stage.id === candidate.key) continue;
+      if (
+        !rangesOverlap(
+          candidate.plannedStart,
+          candidate.plannedEnd,
+          row.stage.plannedStart!,
+          row.stage.plannedEnd!,
+        )
+      ) {
+        continue;
+      }
+      list.push({
+        stageId: row.stage.id,
+        stageName: row.stage.name,
+        jobId: row.jobId,
+        jobDescription: row.jobDescription,
+        orderNumber: row.orderNumber,
+        stationId: row.stage.stationId,
+        stationName: row.stationName,
+        plannedStart: row.stage.plannedStart!,
+        plannedEnd: row.stage.plannedEnd!,
+      });
+    }
+    if (list.length > 0) result.set(candidate.key, list);
+  }
+  return result;
+}
+
+/** «۲ مرحله» for messages. */
+export function stageCountLabel(count: number): string {
+  return `${toPersianDigits(count)} مرحله`;
+}
+
+/** Persian warning text for a list of conflicts, or null when there is none. */
+export function buildConflictWarning(conflicts: StageConflict[] | undefined | null): string | null {
+  if (!conflicts || conflicts.length === 0) return null;
+  const first = conflicts[0];
+  const more =
+    conflicts.length > 1 ? ` و ${toPersianDigits(conflicts.length - 1)} مورد دیگر` : "";
+  return `هشدار تضاد: این زمان با مرحله «${first.stageName}» (سفارش ${first.orderNumber}) در ایستگاه «${first.stationName}» هم‌پوشانی دارد${more}. ذخیره شد، ولی ممکن است دو کار هم‌زمان روی یک ایستگاه باشند.`;
+}
+
+async function resolveStation(
+  db: Db,
+  stationId: string,
+  allowInactive: boolean,
+): Promise<{ id: string; name: string; isActive: boolean }> {
+  const [row] = await db
+    .select({ id: productionStations.id, name: productionStations.name, isActive: productionStations.isActive })
+    .from(productionStations)
+    .where(eq(productionStations.id, stationId))
+    .limit(1);
+  if (!row) throw new AppError("ایستگاه انتخاب‌شده پیدا نشد.");
+  if (!row.isActive && !allowInactive) {
+    throw new AppError(`ایستگاه «${row.name}» غیرفعال است. ایستگاه فعال انتخاب کنید.`);
+  }
+  return row;
+}
+
+async function resolveAssignees(db: Db, ids: Array<string | null>): Promise<void> {
+  const unique = [...new Set(ids.filter((id): id is string => Boolean(id)))];
+  if (unique.length === 0) return;
+  const rows = await db
+    .select({ id: users.id, isActive: users.isActive })
+    .from(users)
+    .where(inArray(users.id, unique));
+  const map = new Map(rows.map((row) => [row.id, row.isActive]));
+  for (const id of unique) {
+    const active = map.get(id);
+    if (active === undefined) throw new AppError("مسئول انتخاب‌شده پیدا نشد.");
+    if (!active) throw new AppError("مسئول انتخاب‌شده غیرفعال است.");
+  }
+}
+
+// ---------- stations ----------
+
+export async function listStations(
+  db: Db,
+  options: { includeInactive?: boolean } = {},
+): Promise<StationItem[]> {
+  const rows = await db
+    .select({
+      id: productionStations.id,
+      name: productionStations.name,
+      kind: productionStations.kind,
+      isActive: productionStations.isActive,
+      usageCount: count(jobStages.id),
+    })
+    .from(productionStations)
+    .leftJoin(jobStages, eq(jobStages.stationId, productionStations.id))
+    .groupBy(productionStations.id)
+    .orderBy(asc(productionStations.name));
+  const items = rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    kind: row.kind as StationKind,
+    isActive: row.isActive,
+    usageCount: Number(row.usageCount),
+  }));
+  return options.includeInactive ? items : items.filter((item) => item.isActive);
+}
+
+export async function getStation(db: Db, stationId: string): Promise<StationItem | null> {
+  const items = await listStations(db, { includeInactive: true });
+  return items.find((item) => item.id === stationId) ?? null;
+}
+
+async function assertStationNameFree(db: Db, name: string, excludeId?: string): Promise<void> {
+  const rows = await db
+    .select({ id: productionStations.id, name: productionStations.name })
+    .from(productionStations);
+  const wanted = normalizeName(name);
+  const duplicate = rows.find(
+    (row) => row.id !== excludeId && normalizeName(row.name) === wanted,
+  );
+  if (duplicate) throw new AppError("ایستگاهی با این نام از قبل وجود دارد.");
+}
+
+export async function createStation(
+  db: Db,
+  actor: ProductionActor,
+  raw: { name: string; kind: string },
+): Promise<{ id: string }> {
+  assertManage(actor);
+  const data = validateStationInput(raw);
+  await assertStationNameFree(db, data.name);
+  const [row] = await db
+    .insert(productionStations)
+    .values({
+      name: data.name,
+      kind: data.kind,
+      createdBy: actor.id,
+      updatedBy: actor.id,
+    })
+    .returning();
+  return { id: row.id };
+}
+
+export async function updateStation(
+  db: Db,
+  actor: ProductionActor,
+  stationId: string,
+  raw: { name: string; kind: string },
+): Promise<void> {
+  assertManage(actor);
+  const data = validateStationInput(raw);
+  const existing = await getStation(db, stationId);
+  if (!existing) throw new AppError("ایستگاه پیدا نشد.");
+  await assertStationNameFree(db, data.name, stationId);
+  await db
+    .update(productionStations)
+    .set({ name: data.name, kind: data.kind, updatedBy: actor.id, updatedAt: new Date() })
+    .where(eq(productionStations.id, stationId));
+}
+
+export async function setStationActive(
+  db: Db,
+  actor: ProductionActor,
+  stationId: string,
+  active: boolean,
+): Promise<void> {
+  assertManage(actor);
+  const existing = await getStation(db, stationId);
+  if (!existing) throw new AppError("ایستگاه پیدا نشد.");
+  if (existing.isActive === active) {
+    throw new AppError(active ? "این ایستگاه از قبل فعال است." : "این ایستگاه از قبل غیرفعال است.");
+  }
+  await db
+    .update(productionStations)
+    .set({ isActive: active, updatedBy: actor.id, updatedAt: new Date() })
+    .where(eq(productionStations.id, stationId));
+}
+
+// ---------- route templates ----------
+
+async function loadTemplateStages(db: Db, templateIds: string[]): Promise<Map<string, TemplateStageItem[]>> {
+  const map = new Map<string, TemplateStageItem[]>();
+  if (templateIds.length === 0) return map;
+  const rows = await db
+    .select({
+      stage: productionTemplateStages,
+      stationName: productionStations.name,
+      stationKind: productionStations.kind,
+    })
+    .from(productionTemplateStages)
+    .innerJoin(productionStations, eq(productionTemplateStages.stationId, productionStations.id))
+    .where(inArray(productionTemplateStages.templateId, templateIds))
+    .orderBy(asc(productionTemplateStages.position));
+  for (const row of rows) {
+    const list = map.get(row.stage.templateId) ?? [];
+    list.push({
+      id: row.stage.id,
+      position: row.stage.position,
+      name: row.stage.name,
+      stationId: row.stage.stationId,
+      stationName: row.stationName,
+      stationKind: row.stationKind as StationKind,
+      durationMinutes: row.stage.durationMinutes,
+    });
+    map.set(row.stage.templateId, list);
+  }
+  return map;
+}
+
+export async function listTemplates(db: Db): Promise<TemplateItem[]> {
+  const rows = await db.select().from(productionTemplates).orderBy(asc(productionTemplates.name));
+  const stagesMap = await loadTemplateStages(db, rows.map((row) => row.id));
+  return rows.map((row) => {
+    const stages = stagesMap.get(row.id) ?? [];
+    return {
+      id: row.id,
+      name: row.name,
+      description: row.description,
+      totalMinutes: stages.reduce((sum, stage) => sum + stage.durationMinutes, 0),
+      stages,
+      updatedAt: row.updatedAt,
+    };
+  });
+}
+
+export async function getTemplate(db: Db, templateId: string): Promise<TemplateItem | null> {
+  const [row] = await db
+    .select()
+    .from(productionTemplates)
+    .where(eq(productionTemplates.id, templateId))
+    .limit(1);
+  if (!row) return null;
+  const stages = (await loadTemplateStages(db, [row.id])).get(row.id) ?? [];
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    totalMinutes: stages.reduce((sum, stage) => sum + stage.durationMinutes, 0),
+    stages,
+    updatedAt: row.updatedAt,
+  };
+}
+
+async function assertTemplateNameFree(db: Db, name: string, excludeId?: string): Promise<void> {
+  const rows = await db
+    .select({ id: productionTemplates.id, name: productionTemplates.name })
+    .from(productionTemplates);
+  const wanted = normalizeName(name);
+  const duplicate = rows.find((row) => row.id !== excludeId && normalizeName(row.name) === wanted);
+  if (duplicate) throw new AppError("الگویی با این نام از قبل وجود دارد.");
+}
+
+async function assertTemplateStations(db: Db, stationIds: string[]): Promise<void> {
+  const unique = [...new Set(stationIds)];
+  const rows = await db
+    .select({ id: productionStations.id })
+    .from(productionStations)
+    .where(inArray(productionStations.id, unique));
+  if (rows.length !== unique.length) throw new AppError("ایستگاه انتخاب‌شده پیدا نشد.");
+}
+
+export async function createTemplate(
+  db: Db,
+  actor: ProductionActor,
+  raw: { name: string; description: string; stages: TemplateStageRaw[] },
+): Promise<{ id: string }> {
+  assertManage(actor);
+  const data = validateTemplateInput(raw);
+  await assertTemplateNameFree(db, data.name);
+  await assertTemplateStations(db, data.stages.map((stage) => stage.stationId));
+
+  const id = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .insert(productionTemplates)
+      .values({
+        name: data.name,
+        description: data.description,
+        createdBy: actor.id,
+        updatedBy: actor.id,
+      })
+      .returning();
+    await tx.insert(productionTemplateStages).values(
+      data.stages.map((stage, index) => ({
+        templateId: row.id,
+        position: index + 1,
+        name: stage.name,
+        stationId: stage.stationId,
+        durationMinutes: stage.durationMinutes,
+      })),
+    );
+    return row.id;
+  });
+  return { id };
+}
+
+export async function updateTemplate(
+  db: Db,
+  actor: ProductionActor,
+  templateId: string,
+  raw: { name: string; description: string; stages: TemplateStageRaw[] },
+): Promise<void> {
+  assertManage(actor);
+  const existing = await getTemplate(db, templateId);
+  if (!existing) throw new AppError("الگوی مسیر پیدا نشد.");
+  const data = validateTemplateInput(raw);
+  await assertTemplateNameFree(db, data.name, templateId);
+  await assertTemplateStations(db, data.stages.map((stage) => stage.stationId));
+
+  await db.transaction(async (tx) => {
+    await tx
+      .update(productionTemplates)
+      .set({
+        name: data.name,
+        description: data.description,
+        updatedBy: actor.id,
+        updatedAt: new Date(),
+      })
+      .where(eq(productionTemplates.id, templateId));
+    await tx
+      .delete(productionTemplateStages)
+      .where(eq(productionTemplateStages.templateId, templateId));
+    await tx.insert(productionTemplateStages).values(
+      data.stages.map((stage, index) => ({
+        templateId,
+        position: index + 1,
+        name: stage.name,
+        stationId: stage.stationId,
+        durationMinutes: stage.durationMinutes,
+      })),
+    );
+  });
+}
+
+/** Templates are only copied into jobs, so deleting a template leaves job routes untouched. */
+export async function deleteTemplate(
+  db: Db,
+  actor: ProductionActor,
+  templateId: string,
+): Promise<void> {
+  assertManage(actor);
+  const existing = await getTemplate(db, templateId);
+  if (!existing) throw new AppError("الگوی مسیر پیدا نشد.");
+  await db.delete(productionTemplates).where(eq(productionTemplates.id, templateId));
+}
+
+// ---------- job route ----------
+
+export async function getJobProduction(
+  db: Db,
+  jobId: string,
+  now: Date = new Date(),
+): Promise<JobProductionDetail | null> {
+  let ctx: JobContext;
+  try {
+    ctx = await loadJobContext(db, jobId);
+  } catch {
+    return null;
+  }
+
+  const assignee = alias(users, "assignee");
+  const rows = await db
+    .select({
+      stage: jobStages,
+      stationName: productionStations.name,
+      stationKind: productionStations.kind,
+      assigneeName: assignee.fullName,
+    })
+    .from(jobStages)
+    .innerJoin(productionStations, eq(jobStages.stationId, productionStations.id))
+    .leftJoin(assignee, eq(jobStages.assigneeId, assignee.id))
+    .where(eq(jobStages.jobId, jobId))
+    .orderBy(asc(jobStages.position));
+
+  const historyRows = await db
+    .select()
+    .from(jobStageHistory)
+    .where(eq(jobStageHistory.jobId, jobId))
+    .orderBy(desc(jobStageHistory.changedAt));
+  const historyByStage = new Map<string, StageHistoryEntry[]>();
+  for (const row of historyRows) {
+    const list = historyByStage.get(row.stageId) ?? [];
+    list.push({
+      id: row.id,
+      fromStatus: row.fromStatus,
+      toStatus: row.toStatus,
+      summary: row.summary,
+      changedByName: row.changedByName,
+      changedAt: row.changedAt,
+    });
+    historyByStage.set(row.stageId, list);
+  }
+
+  const candidates: ConflictCandidate[] = rows
+    .filter((row) => row.stage.status !== "done")
+    .map((row) => ({
+      key: row.stage.id,
+      stationId: row.stage.stationId,
+      plannedStart: row.stage.plannedStart,
+      plannedEnd: row.stage.plannedEnd,
+    }));
+  const conflictMap = await findStageConflicts(
+    db,
+    candidates,
+    rows.map((row) => row.stage.id),
+  );
+
+  const stages: StageItem[] = rows.map((row) => {
+    const stage = row.stage;
+    const conflicts = conflictMap.get(stage.id) ?? [];
+    return {
+      id: stage.id,
+      jobId: stage.jobId,
+      position: stage.position,
+      name: stage.name,
+      stationId: stage.stationId,
+      stationName: row.stationName,
+      stationKind: row.stationKind as StationKind,
+      assigneeId: stage.assigneeId,
+      assigneeName: row.assigneeName,
+      durationMinutes: stage.durationMinutes,
+      plannedStart: stage.plannedStart,
+      plannedEnd: stage.plannedEnd,
+      actualStart: stage.actualStart,
+      actualEnd: stage.actualEnd,
+      status: stage.status as StageStatus,
+      note: stage.note,
+      isOverdue: isStageOverdue(stage, now),
+      conflictIds: conflicts.map((conflict) => conflict.stageId),
+      history: historyByStage.get(stage.id) ?? [],
+    };
+  });
+
+  const conflicts: JobConflictSummary[] = [];
+  for (const stage of stages) {
+    for (const conflict of conflictMap.get(stage.id) ?? []) {
+      conflicts.push({
+        stageId: stage.id,
+        stageName: stage.name,
+        otherStageName: conflict.stageName,
+        otherOrderNumber: conflict.orderNumber,
+        otherJobDescription: conflict.jobDescription,
+        stationName: conflict.stationName,
+      });
+    }
+  }
+
+  return {
+    jobId: ctx.jobId,
+    orderId: ctx.orderId,
+    orderNumber: ctx.orderNumber,
+    customerName: ctx.customerName,
+    deliveryDate: ctx.deliveryDate,
+    jobDescription: ctx.jobDescription,
+    jobStatus: ctx.jobStatus,
+    isClosed: isContextClosed(ctx),
+    stages,
+    conflicts,
+  };
+}
+
+/** Builds the production route of a job from a template (copies names, stations and durations). */
+export async function applyTemplateToJob(
+  db: Db,
+  actor: ProductionActor,
+  jobId: string,
+  raw: { templateId: string; replace?: boolean },
+): Promise<{ stagesAdded: number }> {
+  assertManage(actor);
+  const ctx = await loadJobContext(db, jobId);
+  assertRouteEditable(ctx);
+
+  const templateId = (raw.templateId ?? "").trim();
+  if (!templateId) throw new AppError("الگوی مسیر را انتخاب کنید.");
+  const template = await getTemplate(db, templateId);
+  if (!template) throw new AppError("الگوی مسیر پیدا نشد.");
+  if (template.stages.length === 0) throw new AppError("این الگو مرحله‌ای ندارد.");
+
+  const existing = await db
+    .select({ id: jobStages.id, status: jobStages.status })
+    .from(jobStages)
+    .where(eq(jobStages.jobId, jobId));
+
+  if (existing.length > 0) {
+    if (!raw.replace) {
+      throw new AppError(
+        "این کار از قبل مسیر تولید دارد. برای ساخت دوباره، گزینه «جایگزینی مراحل فعلی» را بزنید.",
+      );
+    }
+    if (existing.some((stage) => stage.status !== "pending")) {
+      throw new AppError("چون مرحله‌ای شروع یا تمام شده، مسیر تولید جایگزین نمی‌شود.");
+    }
+  }
+
+  await db.transaction(async (tx) => {
+    if (existing.length > 0) {
+      await tx.delete(jobStages).where(eq(jobStages.jobId, jobId));
+    }
+    for (let index = 0; index < template.stages.length; index += 1) {
+      const stage = template.stages[index];
+      const [inserted] = await tx
+        .insert(jobStages)
+        .values({
+          jobId,
+          position: index + 1,
+          name: stage.name,
+          stationId: stage.stationId,
+          durationMinutes: stage.durationMinutes,
+          status: "pending",
+          createdBy: actor.id,
+          updatedBy: actor.id,
+        })
+        .returning();
+      await tx.insert(jobStageHistory).values({
+        stageId: inserted.id,
+        jobId,
+        toStatus: "pending",
+        summary: `مرحله از الگوی «${template.name}» ساخته شد`,
+        changedBy: actor.id,
+        changedByName: actor.fullName,
+      });
+    }
+  });
+
+  return { stagesAdded: template.stages.length };
+}
+
+export async function addStage(
+  db: Db,
+  actor: ProductionActor,
+  jobId: string,
+  raw: StageFormRaw,
+): Promise<{ stageId: string; conflicts: StageConflict[] }> {
+  assertManage(actor);
+  const ctx = await loadJobContext(db, jobId);
+  assertRouteEditable(ctx);
+
+  const data = validateStageInput(raw);
+  await resolveStation(db, data.stationId, false);
+  await resolveAssignees(db, [data.assigneeId]);
+
+  const [positionRow] = await db
+    .select({ max: sql<number>`coalesce(max(${jobStages.position}), 0)` })
+    .from(jobStages)
+    .where(eq(jobStages.jobId, jobId));
+  const nextPosition = Number(positionRow?.max ?? 0) + 1;
+
+  const conflictMap = await findStageConflicts(
+    db,
+    [{ key: "__new", stationId: data.stationId, plannedStart: data.plannedStart, plannedEnd: data.plannedEnd }],
+    [],
+  );
+
+  const stageId = await db.transaction(async (tx) => {
+    const [inserted] = await tx
+      .insert(jobStages)
+      .values({
+        jobId,
+        position: nextPosition,
+        name: data.name,
+        stationId: data.stationId,
+        assigneeId: data.assigneeId,
+        durationMinutes: data.durationMinutes,
+        plannedStart: data.plannedStart,
+        plannedEnd: data.plannedEnd,
+        note: data.note,
+        status: "pending",
+        createdBy: actor.id,
+        updatedBy: actor.id,
+      })
+      .returning();
+    await tx.insert(jobStageHistory).values({
+      stageId: inserted.id,
+      jobId,
+      toStatus: "pending",
+      summary: data.plannedStart
+        ? `مرحله اضافه شد و برای ${formatSlot(data.plannedStart, data.plannedEnd!)} برنامه‌ریزی شد`
+        : "مرحله اضافه شد (بدون زمان برنامه‌ریزی‌شده)",
+      changedBy: actor.id,
+      changedByName: actor.fullName,
+    });
+    return inserted.id;
+  });
+
+  return { stageId, conflicts: conflictMap.get("__new") ?? [] };
+}
+
+export async function updateStage(
+  db: Db,
+  actor: ProductionActor,
+  stageId: string,
+  raw: StageFormRaw,
+): Promise<{ jobId: string; conflicts: StageConflict[] }> {
+  assertManage(actor);
+  const ctx = await loadStageContext(db, stageId);
+  assertRouteEditable(ctx);
+
+  const data = validateStageInput(raw);
+  await resolveStation(db, data.stationId, data.stationId === ctx.stage.stationId);
+  await resolveAssignees(db, [data.assigneeId]);
+
+  const conflictMap = await findStageConflicts(
+    db,
+    [{ key: stageId, stationId: data.stationId, plannedStart: data.plannedStart, plannedEnd: data.plannedEnd }],
+    [stageId],
+  );
+
+  await db.transaction(async (tx) => {
+    await tx
+      .update(jobStages)
+      .set({
+        name: data.name,
+        stationId: data.stationId,
+        assigneeId: data.assigneeId,
+        durationMinutes: data.durationMinutes,
+        plannedStart: data.plannedStart,
+        plannedEnd: data.plannedEnd,
+        note: data.note,
+        updatedBy: actor.id,
+        updatedAt: new Date(),
+      })
+      .where(eq(jobStages.id, stageId));
+    await tx.insert(jobStageHistory).values({
+      stageId,
+      jobId: ctx.jobId,
+      fromStatus: ctx.stage.status,
+      toStatus: ctx.stage.status,
+      summary: data.plannedStart
+        ? `مشخصات مرحله ویرایش شد؛ زمان برنامه: ${formatSlot(data.plannedStart, data.plannedEnd!)}`
+        : "مشخصات مرحله ویرایش شد",
+      changedBy: actor.id,
+      changedByName: actor.fullName,
+    });
+  });
+
+  return { jobId: ctx.jobId, conflicts: conflictMap.get(stageId) ?? [] };
+}
+
+/** Moves a stage one step up or down inside the route of its job. */
+export async function moveStage(
+  db: Db,
+  actor: ProductionActor,
+  stageId: string,
+  direction: "up" | "down",
+): Promise<{ jobId: string }> {
+  assertManage(actor);
+  const ctx = await loadStageContext(db, stageId);
+  assertRouteEditable(ctx);
+
+  const rows = await db
+    .select({ id: jobStages.id, position: jobStages.position })
+    .from(jobStages)
+    .where(eq(jobStages.jobId, ctx.jobId))
+    .orderBy(asc(jobStages.position));
+  const index = rows.findIndex((row) => row.id === stageId);
+  const targetIndex = direction === "up" ? index - 1 : index + 1;
+  if (index < 0 || targetIndex < 0 || targetIndex >= rows.length) {
+    throw new AppError("جابه‌جایی این مرحله ممکن نیست.");
+  }
+  const current = rows[index];
+  const other = rows[targetIndex];
+
+  await db.transaction(async (tx) => {
+    await tx.update(jobStages).set({ position: other.position, updatedBy: actor.id, updatedAt: new Date() }).where(eq(jobStages.id, current.id));
+    await tx.update(jobStages).set({ position: current.position, updatedBy: actor.id, updatedAt: new Date() }).where(eq(jobStages.id, other.id));
+    await tx.insert(jobStageHistory).values({
+      stageId: current.id,
+      jobId: ctx.jobId,
+      fromStatus: ctx.stage.status,
+      toStatus: ctx.stage.status,
+      summary: direction === "up" ? "مرحله یک پله بالا جابه‌جا شد" : "مرحله یک پله پایین جابه‌جا شد",
+      changedBy: actor.id,
+      changedByName: actor.fullName,
+    });
+  });
+  return { jobId: ctx.jobId };
+}
+
+/** A stage that has started or finished is not removed from the route. */
+export async function removeStage(
+  db: Db,
+  actor: ProductionActor,
+  stageId: string,
+): Promise<{ jobId: string }> {
+  assertManage(actor);
+  const ctx = await loadStageContext(db, stageId);
+  assertRouteEditable(ctx);
+  if (ctx.stage.status === "in_progress" || ctx.stage.status === "done") {
+    throw new AppError("مرحله‌ی شروع‌شده یا تمام‌شده حذف نمی‌شود.");
+  }
+
+  await db.transaction(async (tx) => {
+    await tx.delete(jobStages).where(eq(jobStages.id, stageId));
+    const rest = await tx
+      .select({ id: jobStages.id })
+      .from(jobStages)
+      .where(eq(jobStages.jobId, ctx.jobId))
+      .orderBy(asc(jobStages.position));
+    for (let index = 0; index < rest.length; index += 1) {
+      await tx
+        .update(jobStages)
+        .set({ position: index + 1 })
+        .where(eq(jobStages.id, rest[index].id));
+    }
+  });
+  return { jobId: ctx.jobId };
+}
+
+export type StageStatusChangeResult = {
+  stageStatus: StageStatus;
+  jobId: string;
+  nextSuggestion: { stageId: string; name: string; plannedStart: Date; plannedEnd: Date } | null;
+};
+
+/**
+ * Changes the status of one stage.
+ * - production.manage: any stage;
+ * - production.update_own_stage: only stages where the user is the assignee.
+ * Starting fills actualStart, finishing fills actualEnd and suggests the start
+ * of the next stage (its planned start becomes the real end of this stage).
+ */
+export async function changeStageStatus(
+  db: Db,
+  actor: ProductionActor,
+  stageId: string,
+  raw: { status: string; note: string },
+): Promise<StageStatusChangeResult> {
+  const canManage = hasPermission(actor.permissions, "production.manage");
+  const canOwn = hasPermission(actor.permissions, "production.update_own_stage");
+  if (!canManage && !canOwn) throw new AppError("شما به این کار دسترسی ندارید.");
+
+  const ctx = await loadStageContext(db, stageId);
+  assertRouteEditable(ctx);
+
+  if (!canManage && ctx.stage.assigneeId !== actor.id) {
+    throw new AppError("شما فقط می‌توانید مرحله‌هایی را که مسئولشان هستید تغییر دهید.");
+  }
+
+  const status = (raw.status ?? "").trim();
+  if (!isStageStatus(status)) throw new AppError("وضعیت انتخاب‌شده معتبر نیست.");
+  const from = ctx.stage.status as StageStatus;
+  if (from === status) throw new AppError("وضعیت مرحله عوض نشده است.");
+  if (!canChangeStageStatus(from, status)) {
+    throw new AppError(
+      `تغییر وضعیت مرحله از «${stageStatusLabel(from)}» به «${stageStatusLabel(status)}» مجاز نیست.`,
+    );
+  }
+  const note = validateStageNote(raw.note ?? "");
+  const now = new Date();
+
+  const updates: Partial<StageRow> = {
+    status,
+    updatedBy: actor.id,
+    updatedAt: now,
+  };
+  if (note) updates.note = note;
+
+  if (status === "in_progress") {
+    updates.actualStart = ctx.stage.actualStart ?? now;
+    if (from === "done") updates.actualEnd = null;
+  } else if (status === "done") {
+    updates.actualStart = ctx.stage.actualStart ?? now;
+    updates.actualEnd = now;
+  }
+
+  let nextSuggestion: StageStatusChangeResult["nextSuggestion"] = null;
+
+  await db.transaction(async (tx) => {
+    await tx.update(jobStages).set(updates).where(eq(jobStages.id, stageId));
+    await tx.insert(jobStageHistory).values({
+      stageId,
+      jobId: ctx.jobId,
+      fromStatus: from,
+      toStatus: status,
+      summary: `تغییر وضعیت به «${stageStatusLabel(status)}»${note ? ` — ${note}` : ""}`,
+      changedBy: actor.id,
+      changedByName: actor.fullName,
+    });
+
+    if (status === "done") {
+      const rest = await tx
+        .select()
+        .from(jobStages)
+        .where(eq(jobStages.jobId, ctx.jobId))
+        .orderBy(asc(jobStages.position));
+      const next = rest.find((stage) => stage.position > ctx.stage.position && stage.status !== "done");
+      if (next) {
+        const suggestion = nextStageSuggestion({ durationMinutes: next.durationMinutes }, now);
+        await tx
+          .update(jobStages)
+          .set({
+            plannedStart: suggestion.plannedStart,
+            plannedEnd: suggestion.plannedEnd,
+            updatedBy: actor.id,
+            updatedAt: now,
+          })
+          .where(eq(jobStages.id, next.id));
+        await tx.insert(jobStageHistory).values({
+          stageId: next.id,
+          jobId: ctx.jobId,
+          fromStatus: next.status,
+          toStatus: next.status,
+          summary: `زمان برنامه‌ریزی‌شده از پایان واقعی مرحله «${ctx.stage.name}» به‌روز شد: ${formatSlot(suggestion.plannedStart, suggestion.plannedEnd)}`,
+          changedBy: actor.id,
+          changedByName: actor.fullName,
+        });
+        nextSuggestion = {
+          stageId: next.id,
+          name: next.name,
+          plannedStart: suggestion.plannedStart,
+          plannedEnd: suggestion.plannedEnd,
+        };
+      }
+    }
+  });
+
+  return { stageStatus: status, jobId: ctx.jobId, nextSuggestion };
+}
+
+export type AutoScheduleResult = {
+  jobId: string;
+  scheduledCount: number;
+  changedCount: number;
+  firstStart: Date;
+  lastEnd: Date;
+  conflicts: StageConflict[];
+};
+
+/**
+ * Auto-scheduling: packs all remaining stages of one job back to back.
+ * The anchor is the real end of the last finished stage, else `startAt` when
+ * given (tests, manual start), else now (rounded up to 5 minutes).
+ */
+export async function autoScheduleJob(
+  db: Db,
+  actor: ProductionActor,
+  jobId: string,
+  options: { startAt?: Date; now?: Date } = {},
+): Promise<AutoScheduleResult> {
+  assertManage(actor);
+  const ctx = await loadJobContext(db, jobId);
+  assertRouteEditable(ctx);
+
+  const stages = await db
+    .select()
+    .from(jobStages)
+    .where(eq(jobStages.jobId, jobId))
+    .orderBy(asc(jobStages.position));
+  if (stages.length === 0) throw new AppError("این کار هنوز مرحله‌ای ندارد.");
+
+  const remaining = stages.filter((stage) => stage.status !== "done");
+  if (remaining.length === 0) throw new AppError("همه‌ی مراحل این کار تمام شده‌اند.");
+
+  const now = options.now ?? new Date();
+  const doneEnds = stages
+    .filter((stage) => stage.status === "done" && stage.actualEnd)
+    .map((stage) => stage.actualEnd!.getTime());
+  const anchorBase =
+    options.startAt ?? (doneEnds.length > 0 ? new Date(Math.max(...doneEnds)) : now);
+  const anchor = options.startAt ? anchorBase : roundUpToStep(anchorBase, 5);
+
+  const slots = autoScheduleChain(
+    stages.map((stage) => ({
+      id: stage.id,
+      position: stage.position,
+      status: stage.status,
+      durationMinutes: stage.durationMinutes,
+    })),
+    anchor,
+  );
+  const byId = new Map(stages.map((stage) => [stage.id, stage]));
+
+  const changed = slots.filter((slot) => {
+    const stage = byId.get(slot.id)!;
+    return (
+      !stage.plannedStart ||
+      !stage.plannedEnd ||
+      stage.plannedStart.getTime() !== slot.plannedStart.getTime() ||
+      stage.plannedEnd.getTime() !== slot.plannedEnd.getTime()
+    );
+  });
+
+  const conflictMap = await findStageConflicts(
+    db,
+    slots.map((slot) => ({
+      key: slot.id,
+      stationId: byId.get(slot.id)!.stationId,
+      plannedStart: slot.plannedStart,
+      plannedEnd: slot.plannedEnd,
+    })),
+    stages.map((stage) => stage.id),
+  );
+
+  await db.transaction(async (tx) => {
+    for (const slot of changed) {
+      const stage = byId.get(slot.id)!;
+      await tx
+        .update(jobStages)
+        .set({
+          plannedStart: slot.plannedStart,
+          plannedEnd: slot.plannedEnd,
+          updatedBy: actor.id,
+          updatedAt: now,
+        })
+        .where(eq(jobStages.id, slot.id));
+      await tx.insert(jobStageHistory).values({
+        stageId: slot.id,
+        jobId,
+        fromStatus: stage.status,
+        toStatus: stage.status,
+        summary: `زمان‌بندی خودکار: ${formatSlot(slot.plannedStart, slot.plannedEnd)}`,
+        changedBy: actor.id,
+        changedByName: actor.fullName,
+      });
+    }
+  });
+
+  const conflicts: StageConflict[] = [];
+  for (const slot of slots) {
+    conflicts.push(...(conflictMap.get(slot.id) ?? []));
+  }
+
+  return {
+    jobId,
+    scheduledCount: slots.length,
+    changedCount: changed.length,
+    firstStart: slots[0].plannedStart,
+    lastEnd: slots[slots.length - 1].plannedEnd,
+    conflicts,
+  };
+}
+
+export type StageEditData = {
+  stage: {
+    id: string;
+    jobId: string;
+    name: string;
+    stationId: string;
+    assigneeId: string | null;
+    durationMinutes: number;
+    plannedStart: Date | null;
+    plannedEnd: Date | null;
+    status: StageStatus;
+    note: string | null;
+  };
+  jobId: string;
+  orderId: string;
+  orderNumber: string;
+  jobDescription: string;
+  isClosed: boolean;
+};
+
+/** Data for the edit form of one stage. Returns null when the stage does not exist. */
+export async function getStageForEdit(db: Db, stageId: string): Promise<StageEditData | null> {
+  try {
+    const ctx = await loadStageContext(db, stageId);
+    return {
+      stage: {
+        id: ctx.stage.id,
+        jobId: ctx.stage.jobId,
+        name: ctx.stage.name,
+        stationId: ctx.stage.stationId,
+        assigneeId: ctx.stage.assigneeId,
+        durationMinutes: ctx.stage.durationMinutes,
+        plannedStart: ctx.stage.plannedStart,
+        plannedEnd: ctx.stage.plannedEnd,
+        status: ctx.stage.status as StageStatus,
+        note: ctx.stage.note,
+      },
+      jobId: ctx.jobId,
+      orderId: ctx.orderId,
+      orderNumber: ctx.orderNumber,
+      jobDescription: ctx.jobDescription,
+      isClosed: isContextClosed(ctx),
+    };
+  } catch {
+    return null;
+  }
+}
+
+// ---------- views ----------
+
+const assigneeUsers = alias(users, "assignee");
+
+type ScheduleRow = {
+  stage: StageRow;
+  stationName: string;
+  stationKind: string;
+  stationIsActive: boolean;
+  jobId: string;
+  orderId: string;
+  orderNumber: string;
+  jobDescription: string;
+  customerName: string;
+  deliveryDate: string;
+  assigneeName: string | null;
+};
+
+function scheduleBaseQuery(db: Db) {
+  return db
+    .select({
+      stage: jobStages,
+      stationName: productionStations.name,
+      stationKind: productionStations.kind,
+      stationIsActive: productionStations.isActive,
+      jobId: jobs.id,
+      orderId: orders.id,
+      orderNumber: orders.number,
+      jobDescription: jobs.description,
+      customerName: customers.name,
+      deliveryDate: orders.deliveryDate,
+      assigneeName: assigneeUsers.fullName,
+    })
+    .from(jobStages)
+    .innerJoin(productionStations, eq(jobStages.stationId, productionStations.id))
+    .innerJoin(jobs, eq(jobStages.jobId, jobs.id))
+    .innerJoin(orders, eq(jobs.orderId, orders.id))
+    .innerJoin(customers, eq(orders.customerId, customers.id))
+    .leftJoin(assigneeUsers, eq(jobStages.assigneeId, assigneeUsers.id));
+}
+
+function toScheduleItem(row: ScheduleRow, now: Date, conflictIds: string[]): ScheduleStageItem {
+  return {
+    id: row.stage.id,
+    jobId: row.jobId,
+    orderId: row.orderId,
+    orderNumber: row.orderNumber,
+    jobDescription: row.jobDescription,
+    customerName: row.customerName,
+    deliveryDate: row.deliveryDate,
+    name: row.stage.name,
+    stationId: row.stage.stationId,
+    stationName: row.stationName,
+    assigneeName: row.assigneeName,
+    durationMinutes: row.stage.durationMinutes,
+    plannedStart: row.stage.plannedStart,
+    plannedEnd: row.stage.plannedEnd,
+    actualStart: row.stage.actualStart,
+    actualEnd: row.stage.actualEnd,
+    status: row.stage.status as StageStatus,
+    isOverdue: isStageOverdue(row.stage, now),
+    conflictIds,
+  };
+}
+
+/**
+ * A stage belongs to a day when its planned range overlaps the day, or when it
+ * was really running during that day. A running stage without an end is
+ * treated as running up to `now`, so it does not appear on future days.
+ */
+function overlapsDay(stage: StageRow, dayStart: Date, dayEnd: Date, now: Date): boolean {
+  if (
+    stage.plannedStart &&
+    stage.plannedEnd &&
+    rangesOverlap(stage.plannedStart, stage.plannedEnd, dayStart, dayEnd)
+  ) {
+    return true;
+  }
+  if (stage.status === "in_progress" || stage.status === "paused") {
+    const runningEnd = stage.actualEnd ?? now;
+    if (stage.actualStart && rangesOverlap(stage.actualStart, runningEnd, dayStart, dayEnd)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Daily schedule: for every station, the stages planned on that Tehran calendar day. */
+export async function getDailySchedule(
+  db: Db,
+  rawDate: string,
+  now: Date = new Date(),
+): Promise<DailySchedule> {
+  const date = isIsoDate(rawDate) ? rawDate : todayIsoDate(now);
+  const { start: dayStart, end: dayEnd } = tehranDayRange(date);
+
+  const rows = await scheduleBaseQuery(db).where(
+    or(
+      and(
+        isNotNull(jobStages.plannedStart),
+        isNotNull(jobStages.plannedEnd),
+        lt(jobStages.plannedStart, dayEnd),
+        gt(jobStages.plannedEnd, dayStart),
+      ),
+      and(
+        inArray(jobStages.status, ["in_progress", "paused"]),
+        isNotNull(jobStages.actualStart),
+        lt(jobStages.actualStart, dayEnd),
+        or(isNull(jobStages.actualEnd), gt(jobStages.actualEnd, dayStart)),
+      ),
+    ),
+  );
+
+  const dayStages = (rows as ScheduleRow[]).filter((row) =>
+    overlapsDay(row.stage, dayStart, dayEnd, now),
+  );
+  dayStages.sort((a, b) => {
+    const aTime = (a.stage.plannedStart ?? a.stage.actualStart)?.getTime() ?? 0;
+    const bTime = (b.stage.plannedStart ?? b.stage.actualStart)?.getTime() ?? 0;
+    return aTime - bTime;
+  });
+
+  const pairs = findConflicts(
+    dayStages.map((row) => ({
+      id: row.stage.id,
+      stationId: row.stage.stationId,
+      status: row.stage.status,
+      plannedStart: row.stage.plannedStart,
+      plannedEnd: row.stage.plannedEnd,
+    })),
+  );
+  const conflictIds = new Map<string, string[]>();
+  const conflictPairs: Array<{ aId: string; bId: string }> = [];
+  for (const [a, b] of pairs) {
+    conflictIds.set(a.id, [...(conflictIds.get(a.id) ?? []), b.id]);
+    conflictIds.set(b.id, [...(conflictIds.get(b.id) ?? []), a.id]);
+    conflictPairs.push({ aId: a.id, bId: b.id });
+  }
+
+  const stations = await listStations(db, { includeInactive: true });
+  const groups: ScheduleStationGroup[] = stations
+    .map((station) => {
+      const stationRows = dayStages.filter((row) => row.stage.stationId === station.id);
+      return {
+        stationId: station.id,
+        stationName: station.name,
+        stationKind: station.kind,
+        isActive: station.isActive,
+        stages: stationRows.map((row) => toScheduleItem(row, now, conflictIds.get(row.stage.id) ?? [])),
+        conflictPairs: conflictPairs.filter((pair) =>
+          stationRows.some((row) => row.stage.id === pair.aId || row.stage.id === pair.bId),
+        ),
+      };
+    })
+    .filter((group) => group.isActive || group.stages.length > 0);
+
+  return {
+    date,
+    totalStages: dayStages.length,
+    overdueCount: dayStages.filter((row) => isStageOverdue(row.stage, now)).length,
+    groups,
+  };
+}
+
+/** Simple weekly view: 7 days starting from startDate with counts per station. */
+export async function getWeekSchedule(
+  db: Db,
+  rawStart: string,
+  now: Date = new Date(),
+): Promise<WeekSchedule> {
+  const startDate = isIsoDate(rawStart) ? rawStart : todayIsoDate(now);
+  const days: WeekDaySummary[] = [];
+  for (let offset = 0; offset < 7; offset += 1) {
+    const date = addDaysIso(startDate, offset);
+    const day = await getDailySchedule(db, date, now);
+    const stationCounts = new Map<string, number>();
+    for (const group of day.groups) {
+      if (group.stages.length > 0) stationCounts.set(group.stationName, group.stages.length);
+    }
+    days.push({
+      date,
+      weekday: weekdayLabel(date),
+      stageCount: day.totalStages,
+      overdueCount: day.overdueCount,
+      stations: [...stationCounts.entries()]
+        .map(([stationName, count]) => ({ stationName, count }))
+        .sort((a, b) => b.count - a.count || a.stationName.localeCompare(b.stationName, "fa")),
+    });
+  }
+  return { startDate, days };
+}
+
+/** Stages assigned to one user: overdue, today and tomorrow (Tehran calendar). */
+export async function listMyStages(
+  db: Db,
+  userId: string,
+  now: Date = new Date(),
+): Promise<MyStages> {
+  const todayIso = toTehranDate(now);
+  const tomorrowIso = addDaysIso(todayIso, 1);
+  const today = tehranDayRange(todayIso);
+  const tomorrow = tehranDayRange(tomorrowIso);
+
+  const rows = await scheduleBaseQuery(db).where(
+    and(eq(jobStages.assigneeId, userId), ne(jobStages.status, "done")),
+  );
+
+  const items = (rows as ScheduleRow[]).map((row) => toScheduleItem(row, now, []));
+  const time = (item: ScheduleStageItem) => (item.plannedStart ?? item.actualStart)?.getTime() ?? 0;
+
+  const overdue = items.filter((item) => item.isOverdue).sort((a, b) => time(a) - time(b));
+  const overlapsRange = (item: ScheduleStageItem, range: { start: Date; end: Date }) => {
+    if (item.plannedStart && item.plannedEnd) {
+      return rangesOverlap(item.plannedStart, item.plannedEnd, range.start, range.end);
+    }
+    if (item.plannedStart) {
+      return item.plannedStart >= range.start && item.plannedStart < range.end;
+    }
+    if (item.actualStart && (item.status === "in_progress" || item.status === "paused")) {
+      return item.actualStart < range.end && (!item.actualEnd || item.actualEnd > range.start);
+    }
+    return false;
+  };
+  const todays = items
+    .filter((item) => !item.isOverdue && overlapsRange(item, today))
+    .sort((a, b) => time(a) - time(b));
+  const tomorrows = items
+    .filter((item) => !item.isOverdue && overlapsRange(item, tomorrow))
+    .sort((a, b) => time(a) - time(b));
+
+  return { today: todays, tomorrow: tomorrows, overdue };
+}
+
+/** Dashboard numbers: stages of today, late stages and jobs with a running stage. */
+export async function getProductionStats(
+  db: Db,
+  now: Date = new Date(),
+): Promise<ProductionStats> {
+  const { start: dayStart, end: dayEnd } = tehranDayRange(toTehranDate(now));
+
+  const [dayRows, [overdueRow], [activeRow]] = await Promise.all([
+    db
+      .select({ stage: jobStages })
+      .from(jobStages)
+      .where(
+        or(
+          and(
+            isNotNull(jobStages.plannedStart),
+            isNotNull(jobStages.plannedEnd),
+            lt(jobStages.plannedStart, dayEnd),
+            gt(jobStages.plannedEnd, dayStart),
+          ),
+          and(
+            inArray(jobStages.status, ["in_progress", "paused"]),
+            isNotNull(jobStages.actualStart),
+            lt(jobStages.actualStart, dayEnd),
+            or(isNull(jobStages.actualEnd), gt(jobStages.actualEnd, dayStart)),
+          ),
+        ),
+      ),
+    db
+      .select({ n: count() })
+      .from(jobStages)
+      .where(
+        and(
+          ne(jobStages.status, "done"),
+          isNotNull(jobStages.plannedEnd),
+          lt(jobStages.plannedEnd, now),
+        ),
+      ),
+    db
+      .select({ n: sql<number>`count(distinct ${jobStages.jobId})` })
+      .from(jobStages)
+      .where(inArray(jobStages.status, ["in_progress", "paused"])),
+  ]);
+
+  const todayStages = (dayRows as Array<{ stage: StageRow }>).filter((row) =>
+    overlapsDay(row.stage, dayStart, dayEnd, now),
+  ).length;
+
+  return {
+    todayStages,
+    overdueStages: Number(overdueRow?.n ?? 0),
+    activeJobs: Number(activeRow?.n ?? 0),
+  };
+}
+

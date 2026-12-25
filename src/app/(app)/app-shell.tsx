@@ -24,6 +24,9 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
   if (hasPermission(user.permissions, "prepress.approve")) {
     items.push({ href: "/files/pending", label: "تأیید نمونه‌ها" });
   }
+  if (hasPermission(user.permissions, "production.view")) {
+    items.push({ href: "/production", label: "تولید و زمان‌بندی" });
+  }
   if (hasPermission(user.permissions, "users.view")) {
     items.push({ href: "/users", label: "کاربران" });
   }

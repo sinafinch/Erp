@@ -17,6 +17,9 @@ export const PERMISSIONS = [
   { key: "files.view", label: "دیدن و دانلود فایل‌های کار" },
   { key: "files.manage", label: "بارگذاری و مدیریت فایل‌های کار" },
   { key: "prepress.approve", label: "تأیید نمونه و نسخه‌ی فایل‌ها" },
+  { key: "production.view", label: "دیدن ایستگاه‌ها، الگوها و زمان‌بندی تولید" },
+  { key: "production.manage", label: "مدیریت ایستگاه‌ها، الگوها و مراحل تولید" },
+  { key: "production.update_own_stage", label: "تغییر وضعیت مرحله‌های خودم" },
 ] as const;
 
 export type PermissionKey = (typeof PERMISSIONS)[number]["key"];
@@ -73,6 +76,9 @@ export const DEFAULT_ROLES = [
       "files.view",
       "files.manage",
       "prepress.approve",
+      "production.view",
+      "production.manage",
+      "production.update_own_stage",
     ] as PermissionKey[],
   },
   {
@@ -88,6 +94,8 @@ export const DEFAULT_ROLES = [
       "jobs.update_status",
       "files.view",
       "files.manage",
+      "production.view",
+      "production.update_own_stage",
     ] as PermissionKey[],
   },
 ] as const;

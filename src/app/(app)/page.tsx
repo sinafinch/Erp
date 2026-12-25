@@ -10,6 +10,7 @@ import { getCatalogStats, type CatalogStats } from "@/modules/catalog/service";
 import { getCustomerStats } from "@/modules/customers/service";
 import { getAwaitingProofCount } from "@/modules/files/service";
 import { getOrderStats, type OrderStats } from "@/modules/orders/service";
+import { getProductionStats, type ProductionStats } from "@/modules/production/service";
 import { getQuoteStats, type QuoteStats } from "@/modules/quotes/service";
 import { currencyLabel } from "@/modules/settings/service";
 
@@ -23,7 +24,7 @@ const MODULES = [
   { title: "پیش‌فاکتور و قیمت‌گذاری", ready: true },
   { title: "سفارش‌ها و کارها", ready: true },
   { title: "پیش از چاپ و مدیریت فایل‌ها", ready: true },
-  { title: "مراحل تولید و زمان‌بندی", ready: false },
+  { title: "مراحل تولید و زمان‌بندی", ready: true },
   { title: "انبار", ready: false },
   { title: "خرید و تأمین‌کنندگان", ready: false },
   { title: "صورت‌حساب، پرداخت و حسابداری", ready: false },
@@ -47,6 +48,7 @@ export default async function DashboardPage({
   const canSeeMyJobs = hasPermission(user.permissions, "jobs.update_status");
   const canSeeFiles = hasPermission(user.permissions, "files.view");
   const canApproveProof = hasPermission(user.permissions, "prepress.approve");
+  const canSeeProduction = hasPermission(user.permissions, "production.view");
 
   const db = await getDb();
 
@@ -73,6 +75,11 @@ export default async function DashboardPage({
   let awaitingProofCount: number | null = null;
   if (canSeeFiles) {
     awaitingProofCount = await getAwaitingProofCount(db);
+  }
+
+  let productionStats: ProductionStats | null = null;
+  if (canSeeProduction) {
+    productionStats = await getProductionStats(db);
   }
 
   let activeUsers = 0;
@@ -198,6 +205,26 @@ export default async function DashboardPage({
         </section>
       )}
 
+      {productionStats && (
+        <section className="stack">
+          <h2 className="section-title">تولید و زمان‌بندی</h2>
+          <div className="stats">
+            <div className="card stat">
+              <span className="stat-label">مراحل امروز</span>
+              <strong className="stat-value">{toPersianDigits(productionStats.todayStages)}</strong>
+            </div>
+            <div className="card stat">
+              <span className="stat-label">مراحل دیرکرد</span>
+              <strong className="stat-value">{toPersianDigits(productionStats.overdueStages)}</strong>
+            </div>
+            <div className="card stat">
+              <span className="stat-label">کارهای در حال انجام</span>
+              <strong className="stat-value">{toPersianDigits(productionStats.activeJobs)}</strong>
+            </div>
+          </div>
+        </section>
+      )}
+
       {canSeeUsers && (
         <section className="stats">
           <div className="card stat">
@@ -262,6 +289,11 @@ export default async function DashboardPage({
         {canApproveProof && (
           <Link className="btn btn-secondary" href="/files/pending">
             تأیید نمونه‌ها
+          </Link>
+        )}
+        {canSeeProduction && (
+          <Link className="btn btn-secondary" href="/production">
+            تولید و زمان‌بندی
           </Link>
         )}
         {canSeeUsers && (

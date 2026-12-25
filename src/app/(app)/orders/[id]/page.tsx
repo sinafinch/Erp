@@ -39,6 +39,7 @@ export default async function OrderDetailPage({
   const canManage = hasPermission(actor.permissions, "orders.manage");
   const canOwnJobs = hasPermission(actor.permissions, "jobs.update_status");
   const canSeeFiles = hasPermission(actor.permissions, "files.view");
+  const canSeeProduction = hasPermission(actor.permissions, "production.view");
 
   const db = await getDb();
   const order = await getOrder(db, id);
@@ -214,12 +215,19 @@ export default async function OrderDetailPage({
                   </span>
                 </div>
 
-                {canSeeFiles && (
+                {(canSeeFiles || canSeeProduction) && (
                   <div className="job-file-row">
-                    <Link className="btn btn-secondary btn-small" href={`/jobs/${job.id}/files`}>
-                      فایل‌ها و تأیید نمونه
-                    </Link>
-                    {!approvedJobIds.has(job.id) && (
+                    {canSeeFiles && (
+                      <Link className="btn btn-secondary btn-small" href={`/jobs/${job.id}/files`}>
+                        فایل‌ها و تأیید نمونه
+                      </Link>
+                    )}
+                    {canSeeProduction && (
+                      <Link className="btn btn-secondary btn-small" href={`/jobs/${job.id}/production`}>
+                        مسیر تولید
+                      </Link>
+                    )}
+                    {canSeeFiles && !approvedJobIds.has(job.id) && (
                       <span className="muted small">
                         بدون فایل تأییدشده؛ «آماده‌ی چاپ» با هشدار ثبت می‌شود.
                       </span>
