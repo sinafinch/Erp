@@ -190,6 +190,8 @@ describe("users", () => {
       "customers.view",
       "catalog.view",
       "quotes.view",
+      "orders.view",
+      "jobs.update_status",
     ]);
   });
 

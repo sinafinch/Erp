@@ -15,6 +15,7 @@ import {
   printSpecSummary,
   quoteStatusBadgeClass,
 } from "@/modules/quotes/format";
+import { getOrderByQuoteId } from "@/modules/orders/service";
 import { getQuote } from "@/modules/quotes/service";
 import { quoteStatusLabel } from "@/modules/quotes/validation";
 import { currencyLabel } from "@/modules/settings/service";
@@ -36,6 +37,9 @@ export default async function QuoteDetailPage({
   const db = await getDb();
   const quote = await getQuote(db, id);
   if (!quote) notFound();
+  const order = quote.status === "converted" ? await getOrderByQuoteId(db, quote.id) : null;
+  const canConvert =
+    canManage && hasPermission(actor.permissions, "orders.manage") && quote.status === "approved";
 
   const money = currencyLabel(quote.currency);
   const discountLabel =
@@ -62,6 +66,16 @@ export default async function QuoteDetailPage({
           {canManage && quote.status === "draft" && (
             <Link className="btn btn-primary" href={`/quotes/${quote.id}/edit`}>
               ویرایش
+            </Link>
+          )}
+          {canConvert && (
+            <Link className="btn btn-primary" href={`/quotes/${quote.id}/convert`}>
+              تبدیل به سفارش
+            </Link>
+          )}
+          {order && (
+            <Link className="btn btn-primary" href={`/orders/${order.id}`}>
+              مشاهده سفارش {order.number}
             </Link>
           )}
           {canManage && <DuplicateButton quoteId={quote.id} />}

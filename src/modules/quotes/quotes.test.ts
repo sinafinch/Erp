@@ -442,13 +442,16 @@ describe("validation", () => {
   it("allows only the defined status changes", () => {
     expect(canTransition("draft", "sent")).toBe(true);
     expect(canTransition("sent", "approved")).toBe(true);
-    expect(canTransition("approved", "converted")).toBe(true);
+    // «converted» is no longer a manual change: it only comes from converting the quote to an order.
+    expect(canTransition("approved", "converted")).toBe(false);
+    expect(canTransition("approved", "expired")).toBe(true);
     expect(canTransition("rejected", "draft")).toBe(true);
     expect(canTransition("expired", "draft")).toBe(true);
     expect(canTransition("draft", "expired")).toBe(false);
     expect(canTransition("draft", "converted")).toBe(false);
     expect(canTransition("converted", "draft")).toBe(false);
     expect(canTransition("draft", "unknown")).toBe(false);
+    expect(allowedTransitions("approved")).toEqual(["expired"]);
     expect(allowedTransitions("converted")).toEqual([]);
     expect(quoteStatusLabel("converted")).toBe("تبدیل‌شده به سفارش");
   });
@@ -892,7 +895,6 @@ describe("status changes and history", () => {
     await expectAppError(svc.changeQuoteStatus(db, admin, id, "xxx"), "معتبر نیست");
     await expectAppError(svc.changeQuoteStatus(db, admin, id, "draft"), "عوض نشده است");
     await expectAppError(svc.changeQuoteStatus(db, admin, id, "expired"), "مجاز نیست");
-    await expectAppError(svc.changeQuoteStatus(db, admin, id, "converted"), "مجاز نیست");
     await expectAppError(
       svc.changeQuoteStatus(db, admin, "00000000-0000-0000-0000-000000000000", "sent"),
       "پیش‌فاکتور پیدا نشد",
@@ -900,14 +902,14 @@ describe("status changes and history", () => {
 
     expect(await svc.changeQuoteStatus(db, admin, id, "sent")).toBe("sent");
     expect(await svc.changeQuoteStatus(db, admin, id, "approved")).toBe("approved");
-    expect(await svc.changeQuoteStatus(db, admin, id, "converted")).toBe("converted");
-    expect((await svc.getQuote(db, id))!.status).toBe("converted");
+    // «converted» can only be set by converting the quote to an order.
+    await expectAppError(svc.changeQuoteStatus(db, admin, id, "converted"), "فقط با تبدیل");
+    expect((await svc.getQuote(db, id))!.status).toBe("approved");
     await expectAppError(svc.changeQuoteStatus(db, admin, id, "draft"), "مجاز نیست");
 
     const history = (await svc.getQuote(db, id))!.history;
-    expect(history).toHaveLength(4);
+    expect(history).toHaveLength(3);
     expect(history.map((h) => [h.fromStatus, h.toStatus])).toEqual([
-      ["approved", "converted"],
       ["sent", "approved"],
       ["draft", "sent"],
       [null, "draft"],

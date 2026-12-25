@@ -547,6 +547,9 @@ export async function changeQuoteStatus(
 
   const from = existing.status as QuoteStatus;
   if (from === status) throw new AppError("وضعیت عوض نشده است.");
+  if (status === "converted") {
+    throw new AppError("وضعیت «تبدیل‌شده به سفارش» فقط با تبدیل پیش‌فاکتور به سفارش ثبت می‌شود.");
+  }
   if (!canTransition(from, status)) {
     throw new AppError(
       `تغییر وضعیت از «${quoteStatusLabel(from)}» به «${quoteStatusLabel(status)}» مجاز نیست.`,

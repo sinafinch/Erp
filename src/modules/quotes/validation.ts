@@ -28,7 +28,8 @@ export function isQuoteStatus(value: string): value is QuoteStatus {
 export const STATUS_TRANSITIONS: Record<QuoteStatus, QuoteStatus[]> = {
   draft: ["sent", "approved", "rejected"],
   sent: ["approved", "rejected", "expired", "draft"],
-  approved: ["converted", "expired"],
+  // «تبدیل‌شده به سفارش» only happens through converting the quote to an order (orders module).
+  approved: ["expired"],
   rejected: ["draft"],
   expired: ["draft", "sent"],
   converted: [],

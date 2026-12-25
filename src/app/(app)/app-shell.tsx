@@ -15,6 +15,12 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
   if (hasPermission(user.permissions, "quotes.view")) {
     items.push({ href: "/quotes", label: "پیش‌فاکتورها" });
   }
+  if (hasPermission(user.permissions, "orders.view")) {
+    items.push({ href: "/orders", label: "سفارش‌ها" });
+  }
+  if (hasPermission(user.permissions, "jobs.update_status")) {
+    items.push({ href: "/jobs", label: "کارهای من" });
+  }
   if (hasPermission(user.permissions, "users.view")) {
     items.push({ href: "/users", label: "کاربران" });
   }

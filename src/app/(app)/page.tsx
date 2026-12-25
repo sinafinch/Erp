@@ -8,6 +8,7 @@ import { listRoles, listUsers } from "@/modules/auth/service";
 import { formatNumber } from "@/modules/catalog/format";
 import { getCatalogStats, type CatalogStats } from "@/modules/catalog/service";
 import { getCustomerStats } from "@/modules/customers/service";
+import { getOrderStats, type OrderStats } from "@/modules/orders/service";
 import { getQuoteStats, type QuoteStats } from "@/modules/quotes/service";
 import { currencyLabel } from "@/modules/settings/service";
 
@@ -19,7 +20,7 @@ const MODULES = [
   { title: "مشتریان و مخاطبان", ready: true },
   { title: "کالاها و خدمات پایه و لیست قیمت", ready: true },
   { title: "پیش‌فاکتور و قیمت‌گذاری", ready: true },
-  { title: "سفارش‌ها و کارها", ready: false },
+  { title: "سفارش‌ها و کارها", ready: true },
   { title: "پیش از چاپ و مدیریت فایل‌ها", ready: false },
   { title: "مراحل تولید و زمان‌بندی", ready: false },
   { title: "انبار", ready: false },
@@ -41,6 +42,8 @@ export default async function DashboardPage({
   const canSeeUsers = hasPermission(user.permissions, "users.view");
   const canSeeCatalog = hasPermission(user.permissions, "catalog.view");
   const canSeeQuotes = hasPermission(user.permissions, "quotes.view");
+  const canSeeOrders = hasPermission(user.permissions, "orders.view");
+  const canSeeMyJobs = hasPermission(user.permissions, "jobs.update_status");
 
   const db = await getDb();
 
@@ -57,6 +60,11 @@ export default async function DashboardPage({
   let quoteStats: QuoteStats | null = null;
   if (canSeeQuotes) {
     quoteStats = await getQuoteStats(db);
+  }
+
+  let orderStats: OrderStats | null = null;
+  if (canSeeOrders) {
+    orderStats = await getOrderStats(db);
   }
 
   let activeUsers = 0;
@@ -150,6 +158,26 @@ export default async function DashboardPage({
         </section>
       )}
 
+      {orderStats && (
+        <section className="stack">
+          <h2 className="section-title">سفارش‌ها</h2>
+          <div className="stats">
+            <div className="card stat">
+              <span className="stat-label">سفارش‌های باز</span>
+              <strong className="stat-value">{toPersianDigits(orderStats.openOrders)}</strong>
+            </div>
+            <div className="card stat">
+              <span className="stat-label">کارهای در جریان</span>
+              <strong className="stat-value">{toPersianDigits(orderStats.activeJobs)}</strong>
+            </div>
+            <div className="card stat">
+              <span className="stat-label">سفارش‌های دیرکرد</span>
+              <strong className="stat-value">{toPersianDigits(orderStats.overdueOrders)}</strong>
+            </div>
+          </div>
+        </section>
+      )}
+
       {canSeeUsers && (
         <section className="stats">
           <div className="card stat">
@@ -199,6 +227,16 @@ export default async function DashboardPage({
         {canSeeQuotes && (
           <Link className="btn btn-secondary" href="/quotes">
             پیش‌فاکتورها
+          </Link>
+        )}
+        {canSeeOrders && (
+          <Link className="btn btn-secondary" href="/orders">
+            سفارش‌ها
+          </Link>
+        )}
+        {canSeeMyJobs && (
+          <Link className="btn btn-secondary" href="/jobs">
+            کارهای من
           </Link>
         )}
         {canSeeUsers && (
