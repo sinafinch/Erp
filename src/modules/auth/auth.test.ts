@@ -185,7 +185,7 @@ describe("users", () => {
     expect(user.isActive).toBe(true);
 
     const { user: sessionUser } = await svc.login(db, "ali@test.local", "User@12345");
-    expect(sessionUser.permissions).toEqual(["dashboard.view", "customers.view"]);
+    expect(sessionUser.permissions).toEqual(["dashboard.view", "customers.view", "catalog.view"]);
   });
 
   it("validates input when creating a user", async () => {

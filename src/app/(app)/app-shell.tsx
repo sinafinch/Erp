@@ -9,6 +9,9 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
   if (hasPermission(user.permissions, "customers.view")) {
     items.push({ href: "/customers", label: "مشتریان" });
   }
+  if (hasPermission(user.permissions, "catalog.view")) {
+    items.push({ href: "/catalog", label: "کالاها و قیمت‌ها" });
+  }
   if (hasPermission(user.permissions, "users.view")) {
     items.push({ href: "/users", label: "کاربران" });
   }

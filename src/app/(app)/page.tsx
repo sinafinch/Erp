@@ -5,6 +5,7 @@ import { toPersianDigits } from "@/lib/format";
 import { requireUser } from "@/modules/auth/guard";
 import { hasPermission } from "@/modules/auth/permissions";
 import { listRoles, listUsers } from "@/modules/auth/service";
+import { getCatalogStats, type CatalogStats } from "@/modules/catalog/service";
 import { getCustomerStats } from "@/modules/customers/service";
 
 export const metadata: Metadata = { title: "داشبورد" };
@@ -13,7 +14,7 @@ export const metadata: Metadata = { title: "داشبورد" };
 const MODULES = [
   { title: "ورود، کاربران و نقش‌ها", ready: true },
   { title: "مشتریان و مخاطبان", ready: true },
-  { title: "کالاها و خدمات پایه و لیست قیمت", ready: false },
+  { title: "کالاها و خدمات پایه و لیست قیمت", ready: true },
   { title: "پیش‌فاکتور و قیمت‌گذاری", ready: false },
   { title: "سفارش‌ها و کارها", ready: false },
   { title: "پیش از چاپ و مدیریت فایل‌ها", ready: false },
@@ -35,12 +36,18 @@ export default async function DashboardPage({
 
   const canSeeCustomers = hasPermission(user.permissions, "customers.view");
   const canSeeUsers = hasPermission(user.permissions, "users.view");
+  const canSeeCatalog = hasPermission(user.permissions, "catalog.view");
 
   const db = await getDb();
 
   let customerStats: { total: number; active: number; newLast30Days: number } | null = null;
   if (canSeeCustomers) {
     customerStats = await getCustomerStats(db);
+  }
+
+  let catalogStats: CatalogStats | null = null;
+  if (canSeeCatalog) {
+    catalogStats = await getCatalogStats(db);
   }
 
   let activeUsers = 0;
@@ -87,6 +94,30 @@ export default async function DashboardPage({
         </section>
       )}
 
+      {catalogStats && (
+        <section className="stack">
+          <h2 className="section-title">کالاها و قیمت‌ها</h2>
+          <div className="stats">
+            <div className="card stat">
+              <span className="stat-label">کالا و خدمات فعال</span>
+              <strong className="stat-value">{toPersianDigits(catalogStats.activeItems)}</strong>
+            </div>
+            <div className="card stat">
+              <span className="stat-label">کل کالاها و خدمات</span>
+              <strong className="stat-value">{toPersianDigits(catalogStats.totalItems)}</strong>
+            </div>
+            <div className="card stat">
+              <span className="stat-label">دسته‌بندی‌ها</span>
+              <strong className="stat-value">{toPersianDigits(catalogStats.categories)}</strong>
+            </div>
+            <div className="card stat">
+              <span className="stat-label">لیست‌های قیمت</span>
+              <strong className="stat-value">{toPersianDigits(catalogStats.priceLists)}</strong>
+            </div>
+          </div>
+        </section>
+      )}
+
       {canSeeUsers && (
         <section className="stats">
           <div className="card stat">
@@ -126,6 +157,11 @@ export default async function DashboardPage({
         {canSeeCustomers && (
           <Link className="btn btn-primary" href="/customers">
             مدیریت مشتریان
+          </Link>
+        )}
+        {canSeeCatalog && (
+          <Link className="btn btn-secondary" href="/catalog">
+            کالاها و قیمت‌ها
           </Link>
         )}
         {canSeeUsers && (

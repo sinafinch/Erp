@@ -1,3 +1,5 @@
 // Central schema. Every module adds its own tables here.
 export * from "../modules/auth/schema";
+export * from "../modules/settings/schema";
 export * from "../modules/customers/schema";
+export * from "../modules/catalog/schema";
