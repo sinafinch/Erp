@@ -1,0 +1,79 @@
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import {
+  boolean,
+  date,
+  index,
+  numeric,
+  pgTable,
+  timestamp,
+  uniqueIndex,
+  uuid,
+  varchar,
+} from "drizzle-orm/pg-core";
+import { users } from "../auth/schema";
+import { catalogItems } from "../catalog/schema";
+import { jobs, orders } from "../orders/schema";
+
+/**
+ * Warehouses (انبار). Stock is kept per item and warehouse. The default
+ * warehouse «انبار اصلی» is created by the migration.
+ */
+export const warehouses = pgTable(
+  "warehouses",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: varchar("name", { length: 100 }).notNull(),
+    description: varchar("description", { length: 300 }),
+    isActive: boolean("is_active").notNull().default(true),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("warehouses_name_idx").on(t.name)],
+);
+
+/**
+ * Inventory transactions (گردش انبار). This table is the single source of stock:
+ * the stock of an item in a warehouse is the sum of quantity over its rows.
+ * quantity is signed (the effect on stock): in/return positive, out negative,
+ * adjust is the difference between the counted amount and the stock before it.
+ * countedQuantity keeps the counted amount of an adjustment.
+ * Rows are never deleted or updated; a mistake is fixed by a reversal row
+ * (type «reversal», quantity = -original quantity, reversalOfId = original id).
+ */
+export const inventoryTransactions = pgTable(
+  "inventory_transactions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    itemId: uuid("item_id")
+      .notNull()
+      .references(() => catalogItems.id, { onDelete: "restrict" }),
+    warehouseId: uuid("warehouse_id")
+      .notNull()
+      .references(() => warehouses.id, { onDelete: "restrict" }),
+    type: varchar("type", { length: 20 }).notNull(),
+    quantity: numeric("quantity", { precision: 14, scale: 3, mode: "number" }).notNull(),
+    countedQuantity: numeric("counted_quantity", { precision: 14, scale: 3, mode: "number" }),
+    occurredOn: date("occurred_on", { mode: "string" }).notNull(),
+    note: varchar("note", { length: 500 }),
+    orderId: uuid("order_id").references(() => orders.id, { onDelete: "set null" }),
+    jobId: uuid("job_id").references(() => jobs.id, { onDelete: "set null" }),
+    reversalOfId: uuid("reversal_of_id")
+      .unique()
+      .references((): AnyPgColumn => inventoryTransactions.id, { onDelete: "set null" }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdByName: varchar("created_by_name", { length: 120 }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("inventory_transactions_item_idx").on(t.itemId),
+    index("inventory_transactions_warehouse_idx").on(t.warehouseId),
+    index("inventory_transactions_occurred_idx").on(t.occurredOn),
+    index("inventory_transactions_order_idx").on(t.orderId),
+    index("inventory_transactions_job_idx").on(t.jobId),
+  ],
+);
+
+export type WarehouseRow = typeof warehouses.$inferSelect;
+export type InventoryTransactionRow = typeof inventoryTransactions.$inferSelect;

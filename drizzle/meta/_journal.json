@@ -50,6 +50,13 @@
       "when": 1798240695980,
       "tag": "0006_production",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798245491451,
+      "tag": "0007_smooth_warlock",
+      "breakpoints": true
     }
   ]
 }

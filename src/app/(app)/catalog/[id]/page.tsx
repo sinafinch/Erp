@@ -28,6 +28,7 @@ export default async function CatalogItemPage({
   const { created } = await searchParams;
   const actor = await requirePermission("catalog.view");
   const canManage = hasPermission(actor.permissions, "catalog.manage");
+  const canSeeInventory = hasPermission(actor.permissions, "inventory.view");
 
   const db = await getDb();
   const item = await getItem(db, id);
@@ -54,6 +55,11 @@ export default async function CatalogItemPage({
           </p>
         </div>
         <div className="quick-links">
+          {canSeeInventory && item.trackInventory && (
+            <Link className="btn btn-secondary" href={`/inventory/items/${item.id}`}>
+              موجودی و گردش‌ها
+            </Link>
+          )}
           {canManage && (
             <Link className="btn btn-primary" href={`/catalog/${item.id}/edit`}>
               ویرایش کالا
@@ -120,6 +126,21 @@ export default async function CatalogItemPage({
               <dd>{item.workType ?? "—"}</dd>
             </div>
           )}
+          <div>
+            <dt>انبارداری</dt>
+            <dd>
+              {item.trackInventory ? (
+                <>
+                  <span className="badge badge-blue">دارد</span>
+                  {item.minStock !== null && (
+                    <span className="muted small"> حداقل موجودی: {toPersianDigits(item.minStock)}</span>
+                  )}
+                </>
+              ) : (
+                <span className="muted">ندارد</span>
+              )}
+            </dd>
+          </div>
           <div className="kv-wide">
             <dt>توضیحات</dt>
             <dd className="pre-line">{item.description ?? "—"}</dd>

@@ -20,6 +20,9 @@ export const PERMISSIONS = [
   { key: "production.view", label: "دیدن ایستگاه‌ها، الگوها و زمان‌بندی تولید" },
   { key: "production.manage", label: "مدیریت ایستگاه‌ها، الگوها و مراحل تولید" },
   { key: "production.update_own_stage", label: "تغییر وضعیت مرحله‌های خودم" },
+  { key: "inventory.view", label: "دیدن موجودی و گردش‌های انبار" },
+  { key: "inventory.manage", label: "مدیریت انبارها و ثبت همه گردش‌های انبار" },
+  { key: "inventory.issue", label: "ثبت خروج مواد از انبار" },
 ] as const;
 
 export type PermissionKey = (typeof PERMISSIONS)[number]["key"];
@@ -79,6 +82,9 @@ export const DEFAULT_ROLES = [
       "production.view",
       "production.manage",
       "production.update_own_stage",
+      "inventory.view",
+      "inventory.manage",
+      "inventory.issue",
     ] as PermissionKey[],
   },
   {
@@ -96,6 +102,8 @@ export const DEFAULT_ROLES = [
       "files.manage",
       "production.view",
       "production.update_own_stage",
+      "inventory.view",
+      "inventory.issue",
     ] as PermissionKey[],
   },
 ] as const;

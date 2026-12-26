@@ -66,6 +66,8 @@ export type CatalogItemSummary = {
   grammage: number | null;
   paperSize: string | null;
   workType: string | null;
+  trackInventory: boolean;
+  minStock: number | null;
   isActive: boolean;
   createdAt: Date;
 };
@@ -491,6 +493,8 @@ export async function listItems(
       grammage: catalogItems.grammage,
       paperSize: catalogItems.paperSize,
       workType: catalogItems.workType,
+      trackInventory: catalogItems.trackInventory,
+      minStock: catalogItems.minStock,
       isActive: catalogItems.isActive,
       createdAt: catalogItems.createdAt,
     })
@@ -610,6 +614,8 @@ export async function getItem(db: Db, itemId: string): Promise<CatalogItemDetail
     grammage: item.grammage,
     paperSize: item.paperSize,
     workType: item.workType,
+    trackInventory: item.trackInventory,
+    minStock: item.minStock,
     isActive: item.isActive,
     description: item.description,
     createdAt: item.createdAt,
@@ -646,6 +652,20 @@ function describeItemChanges(
   if ((before.grammage ?? null) !== after.grammage) lines.push("گراماژ تغییر کرد");
   if ((before.paperSize ?? null) !== after.paperSize) lines.push("ابعاد کاغذ تغییر کرد");
   if ((before.workType ?? null) !== after.workType) lines.push("نوع کار تغییر کرد");
+  if (before.trackInventory !== after.trackInventory) {
+    lines.push(
+      after.trackInventory
+        ? "انبارداری: فعال شد"
+        : "انبارداری: غیرفعال شد (موجودی و گردش‌های قبلی در انبار می‌مانند)",
+    );
+  }
+  if ((before.minStock ?? null) !== after.minStock) {
+    lines.push(
+      after.minStock === null
+        ? "حداقل موجودی: حذف شد"
+        : `حداقل موجودی: «${after.minStock}»`,
+    );
+  }
   if (before.isActive !== after.isActive) {
     lines.push(`وضعیت: از «${before.isActive ? "فعال" : "غیرفعال"}» به «${after.isActive ? "فعال" : "غیرفعال"}»`);
   }
@@ -1067,6 +1087,8 @@ export async function exportItemsCsv(db: Db): Promise<string> {
       grammage: catalogItems.grammage,
       paperSize: catalogItems.paperSize,
       workType: catalogItems.workType,
+      trackInventory: catalogItems.trackInventory,
+      minStock: catalogItems.minStock,
       isActive: catalogItems.isActive,
       description: catalogItems.description,
     })
@@ -1091,6 +1113,8 @@ export async function exportItemsCsv(db: Db): Promise<string> {
       "گراماژ",
       "ابعاد",
       "نوع کار",
+      "انبارداری",
+      "حداقل موجودی",
       "وضعیت",
       "توضیحات",
     ],
@@ -1105,6 +1129,8 @@ export async function exportItemsCsv(db: Db): Promise<string> {
       row.grammage ?? "",
       row.paperSize ?? "",
       row.workType ?? "",
+      row.trackInventory ? "دارد" : "ندارد",
+      row.trackInventory && row.minStock !== null ? row.minStock : "",
       row.isActive ? "فعال" : "غیرفعال",
       row.description ?? "",
     ]),

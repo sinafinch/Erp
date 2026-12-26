@@ -196,6 +196,8 @@ describe("users", () => {
       "files.manage",
       "production.view",
       "production.update_own_stage",
+      "inventory.view",
+      "inventory.issue",
     ]);
   });
 

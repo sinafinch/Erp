@@ -1,0 +1,149 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { getDb } from "@/db/client";
+import { actorFor, actorForAny } from "../auth/actor";
+import { AppError } from "../auth/errors";
+import * as service from "./service";
+
+export type ActionState = { error?: string; success?: string };
+
+const GENERIC_ERROR = "خطای غیرمنتظره رخ داد. دوباره تلاش کنید.";
+
+function fail(error: unknown): ActionState {
+  if (error instanceof AppError) return { error: error.message };
+  console.error(error);
+  return { error: GENERIC_ERROR };
+}
+
+function text(formData: FormData, name: string): string {
+  const value = formData.get(name);
+  return typeof value === "string" ? value : "";
+}
+
+function revalidateInventory(itemId?: string): void {
+  revalidatePath("/inventory");
+  revalidatePath("/inventory/transactions");
+  revalidatePath("/inventory/items/[id]", "page");
+  revalidatePath("/inventory/warehouses");
+  revalidatePath("/inventory/new");
+  revalidatePath("/catalog");
+  revalidatePath("/catalog/[id]", "page");
+  revalidatePath("/");
+  if (itemId) revalidatePath(`/inventory/items/${itemId}`);
+}
+
+// ---------- warehouses ----------
+
+export async function createWarehouseAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const actor = await actorFor("inventory.manage");
+  if ("error" in actor) return actor;
+
+  try {
+    const db = await getDb();
+    await service.createWarehouse(db, actor.user, {
+      name: text(formData, "name"),
+      description: text(formData, "description"),
+    });
+    revalidateInventory();
+  } catch (error) {
+    return fail(error);
+  }
+  redirect("/inventory/warehouses?created=1");
+}
+
+export async function updateWarehouseAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const actor = await actorFor("inventory.manage");
+  if ("error" in actor) return actor;
+
+  try {
+    const db = await getDb();
+    await service.updateWarehouse(db, actor.user, text(formData, "warehouseId"), {
+      name: text(formData, "name"),
+      description: text(formData, "description"),
+    });
+    revalidateInventory();
+  } catch (error) {
+    return fail(error);
+  }
+  redirect("/inventory/warehouses?updated=1");
+}
+
+export async function toggleWarehouseAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const actor = await actorFor("inventory.manage");
+  if ("error" in actor) return actor;
+
+  const active = text(formData, "active") === "1";
+  try {
+    const db = await getDb();
+    await service.setWarehouseActive(db, actor.user, text(formData, "warehouseId"), active);
+    revalidateInventory();
+    return { success: active ? "انبار فعال شد." : "انبار غیرفعال شد." };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+// ---------- transactions ----------
+
+/** Records one transaction (in, out, return or adjust). The user needs inventory.manage, or inventory.issue for «out». */
+export async function createTransactionAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const actor = await actorForAny(["inventory.manage", "inventory.issue"]);
+  if ("error" in actor) return actor;
+
+  let itemId: string;
+  try {
+    const db = await getDb();
+    const created = await service.createTransaction(db, actor.user, {
+      itemId: text(formData, "itemId"),
+      warehouseId: text(formData, "warehouseId"),
+      type: text(formData, "type"),
+      quantity: text(formData, "quantity"),
+      countedQuantity: text(formData, "countedQuantity"),
+      occurredOn: text(formData, "occurredOn"),
+      note: text(formData, "note"),
+      orderId: text(formData, "orderId"),
+      jobId: text(formData, "jobId"),
+    });
+    itemId = created.itemId;
+    revalidateInventory(itemId);
+  } catch (error) {
+    return fail(error);
+  }
+  redirect(`/inventory/items/${itemId}?created=1`);
+}
+
+export async function reverseTransactionAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const actor = await actorFor("inventory.manage");
+  if ("error" in actor) return actor;
+
+  try {
+    const db = await getDb();
+    const reversed = await service.reverseTransaction(
+      db,
+      actor.user,
+      text(formData, "transactionId"),
+      text(formData, "note"),
+    );
+    revalidateInventory(reversed.itemId);
+    return { success: "گردش معکوس ثبت شد و موجودی برگشت." };
+  } catch (error) {
+    return fail(error);
+  }
+}

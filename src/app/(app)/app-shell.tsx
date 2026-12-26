@@ -27,6 +27,11 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
   if (hasPermission(user.permissions, "production.view")) {
     items.push({ href: "/production", label: "تولید و زمان‌بندی" });
   }
+  if (hasPermission(user.permissions, "inventory.view")) {
+    items.push({ href: "/inventory", label: "انبار" });
+  } else if (hasPermission(user.permissions, "inventory.issue")) {
+    items.push({ href: "/inventory/new", label: "ثبت خروج انبار" });
+  }
   if (hasPermission(user.permissions, "users.view")) {
     items.push({ href: "/users", label: "کاربران" });
   }

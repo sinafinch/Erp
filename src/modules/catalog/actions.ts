@@ -34,6 +34,8 @@ function readItemInput(formData: FormData) {
     grammage: text(formData, "grammage"),
     paperSize: text(formData, "paperSize"),
     workType: text(formData, "workType"),
+    trackInventory: formData.get("trackInventory") === "on",
+    minStock: text(formData, "minStock"),
     isActive: formData.get("isActive") === "on",
   };
 }

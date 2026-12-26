@@ -132,6 +132,8 @@ export type ItemInputRaw = {
   grammage?: string | number;
   paperSize?: string;
   workType?: string;
+  trackInventory?: boolean;
+  minStock?: string | number;
   isActive?: boolean;
 };
 
@@ -146,8 +148,29 @@ export type ItemData = {
   grammage: number | null;
   paperSize: string | null;
   workType: string | null;
+  trackInventory: boolean;
+  minStock: number | null;
   isActive: boolean;
 };
+
+/**
+ * Parses a stock quantity (minimum stock level): empty means "no level", otherwise
+ * a number with up to three decimals. Persian digits and separators are accepted.
+ */
+export function parseStockLevel(raw: string | number | null | undefined): number | null {
+  let cleaned = normalizeNumberText(raw).replace(/٫/g, ".").replace(/\u066B/g, ".");
+  if (cleaned === "") return null;
+  if (!/^\d+(\.\d{1,3})?$/.test(cleaned)) {
+    throw new AppError("حداقل موجودی باید عدد صفر یا بیشتر باشد (حداکثر ۳ رقم اعشار).");
+  }
+  // Persian digits may have stayed after the decimal point handling.
+  cleaned = toLatinDigits(cleaned);
+  const value = Number(cleaned);
+  if (!Number.isFinite(value) || value < 0 || value > 1_000_000_000_000) {
+    throw new AppError("حداقل موجودی معتبر نیست.");
+  }
+  return value;
+}
 
 export function validateItemInput(raw: ItemInputRaw, categoryKind: CategoryKind): ItemData {
   const name = cleanText(raw.name);
@@ -202,6 +225,9 @@ export function validateItemInput(raw: ItemInputRaw, categoryKind: CategoryKind)
     if (workType && workType.length > 80) throw new AppError("نوع کار خیلی بلند است.");
   }
 
+  const trackInventory = raw.trackInventory === true;
+  const minStock = trackInventory ? parseStockLevel(raw.minStock) : null;
+
   return {
     code,
     name,
@@ -213,6 +239,8 @@ export function validateItemInput(raw: ItemInputRaw, categoryKind: CategoryKind)
     grammage,
     paperSize,
     workType,
+    trackInventory,
+    minStock,
     isActive: raw.isActive !== false,
   };
 }

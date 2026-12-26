@@ -3,6 +3,7 @@ import {
   boolean,
   index,
   integer,
+  numeric,
   pgTable,
   primaryKey,
   text,
@@ -45,6 +46,9 @@ export const catalogItems = pgTable(
     paperSize: varchar("paper_size", { length: 60 }),
     // Post-press field (used when the category kind is "postpress").
     workType: varchar("work_type", { length: 80 }),
+    // Inventory fields: tracked items have a stock in the inventory module.
+    trackInventory: boolean("track_inventory").notNull().default(false),
+    minStock: numeric("min_stock", { precision: 14, scale: 3, mode: "number" }),
     isActive: boolean("is_active").notNull().default(true),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),

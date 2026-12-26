@@ -25,6 +25,7 @@ export function ItemForm({ mode, item, categories, currencyLabel }: Props) {
   );
 
   const [categoryId, setCategoryId] = useState(item?.categoryId ?? categories[0]?.id ?? "");
+  const [trackInventory, setTrackInventory] = useState(item?.trackInventory ?? false);
   const kind: CategoryKind =
     categories.find((category) => category.id === categoryId)?.kind ?? "general";
 
@@ -201,6 +202,37 @@ export function ItemForm({ mode, item, categories, currencyLabel }: Props) {
           </div>
         </fieldset>
       )}
+
+      <fieldset className="form-section">
+        <legend>انبار</legend>
+        <label className="check">
+          <input
+            type="checkbox"
+            name="trackInventory"
+            checked={trackInventory}
+            onChange={(event) => setTrackInventory(event.target.checked)}
+          />
+          <span>این کالا انبارداری دارد (موجودی و گردش‌های انبار برایش ثبت می‌شود)</span>
+        </label>
+        {trackInventory && (
+          <label className="field">
+            <span>حداقل موجودی (برای هشدار کمبود)</span>
+            <input
+              className="input"
+              name="minStock"
+              dir="ltr"
+              inputMode="decimal"
+              defaultValue={item?.minStock !== null && item?.minStock !== undefined ? String(item.minStock) : ""}
+              placeholder="مثلاً 500"
+              maxLength={20}
+            />
+            <span className="muted small">
+              وقتی موجودی کل کالا از این عدد کمتر شود، در فهرست موجودی و داشبورد با نشان «کمبود» نمایش
+              داده می‌شود. خالی بگذارید تا هشدار کمبود نداشته باشد.
+            </span>
+          </label>
+        )}
+      </fieldset>
 
       <fieldset className="form-section">
         <legend>وضعیت</legend>

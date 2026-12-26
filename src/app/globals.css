@@ -1979,3 +1979,44 @@ p {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- inventory ---------- */
+
+.badge-orange {
+  background: #fff1de;
+  color: #b45309;
+}
+
+.stat-danger {
+  color: var(--danger);
+}
+
+tr.low-row {
+  background: #fff8f4;
+}
+
+.qty-num {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.qty-pos {
+  color: var(--success);
+  font-weight: 600;
+}
+
+.qty-neg {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.transactions-table td {
+  vertical-align: top;
+}
+
+.transactions-table .row-action-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}

@@ -10,9 +10,10 @@ import { getCatalogStats, type CatalogStats } from "@/modules/catalog/service";
 import { getCustomerStats } from "@/modules/customers/service";
 import { getAwaitingProofCount } from "@/modules/files/service";
 import { getOrderStats, type OrderStats } from "@/modules/orders/service";
+import { getInventoryStats, type InventoryStats } from "@/modules/inventory/service";
 import { getProductionStats, type ProductionStats } from "@/modules/production/service";
 import { getQuoteStats, type QuoteStats } from "@/modules/quotes/service";
-import { currencyLabel } from "@/modules/settings/service";
+import { currencyLabel, getCurrency } from "@/modules/settings/service";
 
 export const metadata: Metadata = { title: "داشبورد" };
 
@@ -25,7 +26,7 @@ const MODULES = [
   { title: "سفارش‌ها و کارها", ready: true },
   { title: "پیش از چاپ و مدیریت فایل‌ها", ready: true },
   { title: "مراحل تولید و زمان‌بندی", ready: true },
-  { title: "انبار", ready: false },
+  { title: "انبار", ready: true },
   { title: "خرید و تأمین‌کنندگان", ready: false },
   { title: "صورت‌حساب، پرداخت و حسابداری", ready: false },
   { title: "کارمندان و شیفت‌ها", ready: false },
@@ -49,6 +50,7 @@ export default async function DashboardPage({
   const canSeeFiles = hasPermission(user.permissions, "files.view");
   const canApproveProof = hasPermission(user.permissions, "prepress.approve");
   const canSeeProduction = hasPermission(user.permissions, "production.view");
+  const canSeeInventory = hasPermission(user.permissions, "inventory.view");
 
   const db = await getDb();
 
@@ -80,6 +82,16 @@ export default async function DashboardPage({
   let productionStats: ProductionStats | null = null;
   if (canSeeProduction) {
     productionStats = await getProductionStats(db);
+  }
+
+  let inventoryStats: InventoryStats | null = null;
+  if (canSeeInventory) {
+    inventoryStats = await getInventoryStats(db);
+  }
+
+  let inventoryCurrency = "";
+  if (inventoryStats) {
+    inventoryCurrency = currencyLabel(await getCurrency(db));
   }
 
   let activeUsers = 0;
@@ -225,6 +237,31 @@ export default async function DashboardPage({
         </section>
       )}
 
+      {inventoryStats && (
+        <section className="stack">
+          <h2 className="section-title">انبار</h2>
+          <div className="stats">
+            <div className="card stat">
+              <span className="stat-label">کالاهای زیر حداقل موجودی</span>
+              <strong className={inventoryStats.lowStockCount > 0 ? "stat-value stat-danger" : "stat-value"}>
+                {toPersianDigits(inventoryStats.lowStockCount)}
+              </strong>
+            </div>
+            <div className="card stat">
+              <span className="stat-label">کالاهای انبارداری‌شده</span>
+              <strong className="stat-value">{toPersianDigits(inventoryStats.trackedItems)}</strong>
+            </div>
+            <div className="card stat">
+              <span className="stat-label">ارزش کل موجودی</span>
+              <strong className="stat-value">
+                {formatNumber(inventoryStats.totalValue)}{" "}
+                <span className="stat-unit">{inventoryCurrency}</span>
+              </strong>
+            </div>
+          </div>
+        </section>
+      )}
+
       {canSeeUsers && (
         <section className="stats">
           <div className="card stat">
@@ -294,6 +331,11 @@ export default async function DashboardPage({
         {canSeeProduction && (
           <Link className="btn btn-secondary" href="/production">
             تولید و زمان‌بندی
+          </Link>
+        )}
+        {canSeeInventory && (
+          <Link className="btn btn-secondary" href="/inventory">
+            انبار
           </Link>
         )}
         {canSeeUsers && (
