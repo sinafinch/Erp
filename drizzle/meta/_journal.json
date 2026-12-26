@@ -64,6 +64,20 @@
       "when": 1798317801541,
       "tag": "0008_yielding_galactus",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798322949962,
+      "tag": "0009_wealthy_sumo",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798325752487,
+      "tag": "0010_nifty_thunderball",
+      "breakpoints": true
     }
   ]
 }

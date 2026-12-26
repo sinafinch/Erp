@@ -53,6 +53,11 @@ export default async function CustomerDetailPage({
           <p className="muted">پرونده مشتری، رابط‌ها و سابقه تغییرات</p>
         </div>
         <div className="quick-links">
+          {hasPermission(actor.permissions, "invoicing.view") && (
+            <Link className="btn btn-secondary" href={`/customers/${customer.id}/account`}>
+              حساب و صورت‌حساب‌ها
+            </Link>
+          )}
           {canManage && (
             <Link className="btn btn-primary" href={`/customers/${customer.id}/edit`}>
               ویرایش مشتری

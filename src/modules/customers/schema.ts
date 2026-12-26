@@ -1,6 +1,7 @@
 import {
   boolean,
   index,
+  integer,
   pgTable,
   primaryKey,
   text,
@@ -28,6 +29,8 @@ export const customers = pgTable(
     city: varchar("city", { length: 100 }),
     address: text("address"),
     postalCode: varchar("postal_code", { length: 20 }),
+    /** Payment term in days; the invoice due date defaults to issue date + this. null = cash (0 days). */
+    paymentTermsDays: integer("payment_terms_days"),
     notes: text("notes"),
     isActive: boolean("is_active").notNull().default(true),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),

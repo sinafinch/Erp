@@ -137,6 +137,7 @@ function rowToData(row: CustomerRow): CustomerData {
     city: row.city,
     address: row.address,
     postalCode: row.postalCode,
+    paymentTermsDays: row.paymentTermsDays,
     notes: row.notes,
     isActive: row.isActive,
   };
@@ -180,6 +181,7 @@ const FIELD_LABELS: Record<keyof CustomerData, string> = {
   city: "شهر",
   address: "آدرس",
   postalCode: "کد پستی",
+  paymentTermsDays: "مهلت پرداخت (روز)",
   notes: "توضیحات",
   isActive: "وضعیت",
 };
@@ -187,6 +189,7 @@ const FIELD_LABELS: Record<keyof CustomerData, string> = {
 function displayValue(field: keyof CustomerData, value: CustomerData[keyof CustomerData]): string {
   if (field === "type") return customerTypeLabel(String(value));
   if (field === "isActive") return value ? "فعال" : "غیرفعال";
+  if (field === "paymentTermsDays") return value === null || value === undefined ? "نقدی" : `${value} روز`;
   const text = value === null || value === undefined ? "" : String(value);
   return text === "" ? "—" : text;
 }

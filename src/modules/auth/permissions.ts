@@ -26,6 +26,9 @@ export const PERMISSIONS = [
   { key: "purchasing.view", label: "دیدن تأمین‌کنندگان و فاکتورهای خرید" },
   { key: "purchasing.manage", label: "ساختن و ویرایش تأمین‌کنندگان و فاکتورهای خرید" },
   { key: "purchasing.receive", label: "ثبت دریافت کالای فاکتور خرید" },
+  { key: "invoicing.view", label: "دیدن صورت‌حساب‌ها، پرداخت‌ها و مانده مشتریان" },
+  { key: "invoicing.manage", label: "ساختن، صدور و لغو صورت‌حساب" },
+  { key: "payments.receive", label: "ثبت و برگشت پرداخت" },
 ] as const;
 
 export type PermissionKey = (typeof PERMISSIONS)[number]["key"];
@@ -91,6 +94,9 @@ export const DEFAULT_ROLES = [
       "purchasing.view",
       "purchasing.manage",
       "purchasing.receive",
+      "invoicing.view",
+      "invoicing.manage",
+      "payments.receive",
     ] as PermissionKey[],
   },
   {
@@ -112,6 +118,8 @@ export const DEFAULT_ROLES = [
       "inventory.issue",
       "purchasing.view",
       "purchasing.receive",
+      "invoicing.view",
+      "payments.receive",
     ] as PermissionKey[],
   },
 ] as const;

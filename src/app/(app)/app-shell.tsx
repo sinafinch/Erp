@@ -38,6 +38,13 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
   ) {
     items.push({ href: "/purchasing", label: "خرید و تأمین‌کنندگان" });
   }
+  if (
+    hasPermission(user.permissions, "invoicing.view") ||
+    hasPermission(user.permissions, "payments.receive")
+  ) {
+    items.push({ href: "/invoicing", label: "صورت‌حساب‌ها" });
+    items.push({ href: "/payments", label: "پرداخت‌ها" });
+  }
   if (hasPermission(user.permissions, "users.view")) {
     items.push({ href: "/users", label: "کاربران" });
   }

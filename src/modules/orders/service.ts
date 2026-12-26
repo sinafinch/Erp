@@ -107,6 +107,7 @@ export type JobDetail = {
   colorMode: string | null;
   colorCount: number | null;
   postPress: string | null;
+  amount: number;
   assigneeId: string | null;
   assigneeName: string | null;
   status: JobStatus;
@@ -410,6 +411,7 @@ export async function convertQuoteToOrder(
           colorMode: line.colorMode,
           colorCount: line.colorCount,
           postPress: line.postPress,
+          amount: line.amount,
           assigneeId: resolvedIds[index],
           status: "pending",
           createdBy: actor.id,
@@ -755,6 +757,7 @@ export async function getOrder(db: Db, orderId: string): Promise<OrderDetail | n
       colorMode: job.colorMode,
       colorCount: job.colorCount,
       postPress: job.postPress,
+      amount: job.amount,
       assigneeId: job.assigneeId,
       assigneeName,
       status: job.status as JobStatus,

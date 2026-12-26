@@ -13,6 +13,7 @@ import { getOrderStats, type OrderStats } from "@/modules/orders/service";
 import { getInventoryStats, type InventoryStats } from "@/modules/inventory/service";
 import { getProductionStats, type ProductionStats } from "@/modules/production/service";
 import { getPurchaseStats, type PurchaseStats } from "@/modules/purchasing/service";
+import { getInvoicingStats, type InvoicingStats } from "@/modules/invoicing/service";
 import { getQuoteStats, type QuoteStats } from "@/modules/quotes/service";
 import { currencyLabel, getCurrency } from "@/modules/settings/service";
 
@@ -29,7 +30,7 @@ const MODULES = [
   { title: "مراحل تولید و زمان‌بندی", ready: true },
   { title: "انبار", ready: true },
   { title: "خرید و تأمین‌کنندگان", ready: true },
-  { title: "صورت‌حساب، پرداخت و حسابداری", ready: false },
+  { title: "صورت‌حساب، پرداخت و حسابداری", ready: true },
   { title: "کارمندان و شیفت‌ها", ready: false },
   { title: "گزارش‌ها و داشبورد", ready: false },
 ];
@@ -53,6 +54,7 @@ export default async function DashboardPage({
   const canSeeProduction = hasPermission(user.permissions, "production.view");
   const canSeeInventory = hasPermission(user.permissions, "inventory.view");
   const canSeePurchasing = hasPermission(user.permissions, "purchasing.view");
+  const canSeeInvoicing = hasPermission(user.permissions, "invoicing.view");
 
   const db = await getDb();
 
@@ -99,6 +101,11 @@ export default async function DashboardPage({
   let purchaseStats: PurchaseStats | null = null;
   if (canSeePurchasing) {
     purchaseStats = await getPurchaseStats(db);
+  }
+
+  let invoicingStats: InvoicingStats | null = null;
+  if (canSeeInvoicing) {
+    invoicingStats = await getInvoicingStats(db);
   }
 
   let activeUsers = 0;
@@ -293,6 +300,39 @@ export default async function DashboardPage({
         </section>
       )}
 
+      {invoicingStats && (
+        <section className="stack">
+          <h2 className="section-title">صورت‌حساب و پرداخت</h2>
+          <div className="stats">
+            <div className="card stat">
+              <span className="stat-label">صورت‌حساب‌های سرسید گذشته</span>
+              <strong
+                className={
+                  invoicingStats.overdueCount > 0 ? "stat-value stat-danger" : "stat-value"
+                }
+              >
+                {toPersianDigits(invoicingStats.overdueCount)}
+              </strong>
+              <span className="muted small">
+                {formatPrice(invoicingStats.overdueTotal, currencyLabel(invoicingStats.currency))}
+              </span>
+            </div>
+            <div className="card stat">
+              <span className="stat-label">وصول‌شده این ماه</span>
+              <strong className="stat-value">
+                {formatPrice(invoicingStats.monthCollected, currencyLabel(invoicingStats.currency))}
+              </strong>
+            </div>
+            <div className="card stat">
+              <span className="stat-label">مانده کل مشتریان</span>
+              <strong className="stat-value">
+                {formatPrice(invoicingStats.totalBalance, currencyLabel(invoicingStats.currency))}
+              </strong>
+            </div>
+          </div>
+        </section>
+      )}
+
       {canSeeUsers && (
         <section className="stats">
           <div className="card stat">
@@ -372,6 +412,16 @@ export default async function DashboardPage({
         {canSeePurchasing && (
           <Link className="btn btn-secondary" href="/purchasing">
             خرید و تأمین‌کنندگان
+          </Link>
+        )}
+        {canSeeInvoicing && (
+          <Link className="btn btn-secondary" href="/invoicing">
+            صورت‌حساب‌ها
+          </Link>
+        )}
+        {canSeeInvoicing && (
+          <Link className="btn btn-secondary" href="/payments">
+            پرداخت‌ها
           </Link>
         )}
         {canSeeUsers && (

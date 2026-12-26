@@ -34,6 +34,7 @@ function readCustomerInput(formData: FormData) {
     city: text(formData, "city"),
     address: text(formData, "address"),
     postalCode: text(formData, "postalCode"),
+    paymentTermsDays: text(formData, "paymentTermsDays"),
     notes: text(formData, "notes"),
     isActive: formData.get("isActive") === "on",
     tagIds: formData

@@ -1,4 +1,4 @@
-import { boolean, date, index, integer, numeric, pgTable, text, timestamp, uuid, varchar } from "drizzle-orm/pg-core";
+import { bigint, boolean, date, index, integer, numeric, pgTable, text, timestamp, uuid, varchar } from "drizzle-orm/pg-core";
 import { users } from "../auth/schema";
 import { customers } from "../customers/schema";
 import { quotes } from "../quotes/schema";
@@ -69,6 +69,8 @@ export const jobs = pgTable(
     colorMode: varchar("color_mode", { length: 10 }),
     colorCount: integer("color_count"),
     postPress: varchar("post_press", { length: 200 }),
+    /** Price of the job (from the quote line on conversion; 0 for manual orders). Used to prefill invoices. */
+    amount: bigint("amount", { mode: "number" }).notNull().default(0),
     assigneeId: uuid("assignee_id").references(() => users.id, { onDelete: "set null" }),
     status: varchar("status", { length: 20 }).notNull().default("pending"),
     note: text("note"),

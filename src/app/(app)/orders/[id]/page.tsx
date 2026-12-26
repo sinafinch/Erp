@@ -14,6 +14,7 @@ import {
   jobStatusBadgeClass,
   orderStatusBadgeClass,
 } from "@/modules/orders/format";
+import { getInvoiceByOrderId } from "@/modules/invoicing/service";
 import { getOrder } from "@/modules/orders/service";
 import {
   jobStatusLabel,
@@ -40,10 +41,18 @@ export default async function OrderDetailPage({
   const canOwnJobs = hasPermission(actor.permissions, "jobs.update_status");
   const canSeeFiles = hasPermission(actor.permissions, "files.view");
   const canSeeProduction = hasPermission(actor.permissions, "production.view");
+  const canInvoice = hasPermission(actor.permissions, "invoicing.manage");
 
   const db = await getDb();
   const order = await getOrder(db, id);
   if (!order) notFound();
+  const existingInvoice = await getInvoiceByOrderId(db, order.id);
+  const invoiceable =
+    !order.cancelledManually &&
+    order.status !== "cancelled" &&
+    (order.status === "delivered"
+      ? order.jobs.some((job) => job.status !== "cancelled")
+      : order.jobs.some((job) => job.status === "delivered"));
   const approvedJobIds = canSeeFiles
     ? await listApprovedFileJobIds(
         db,
@@ -72,6 +81,16 @@ export default async function OrderDetailPage({
           </p>
         </div>
         <div className="quick-links">
+          {existingInvoice && hasPermission(actor.permissions, "invoicing.view") && (
+            <Link className="btn btn-secondary" href={`/invoicing/${existingInvoice.id}`}>
+              صورت‌حساب {existingInvoice.number}
+            </Link>
+          )}
+          {!existingInvoice && canInvoice && invoiceable && (
+            <Link className="btn btn-primary" href={`/invoicing/from-order/${order.id}`}>
+              صدور صورت‌حساب
+            </Link>
+          )}
           {canCancel && <CancelOrderButton orderId={order.id} />}
           <Link className="btn btn-secondary" href="/orders">
             بازگشت

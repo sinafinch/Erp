@@ -200,6 +200,8 @@ describe("users", () => {
       "inventory.issue",
       "purchasing.view",
       "purchasing.receive",
+      "invoicing.view",
+      "payments.receive",
     ]);
   });
 

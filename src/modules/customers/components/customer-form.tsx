@@ -217,6 +217,22 @@ export function CustomerForm({ mode, customer, allTags }: Props) {
           </label>
         </div>
 
+        <div className="two-col">
+          <label className="field">
+            <span>مهلت پرداخت (روز، اختیاری)</span>
+            <input
+              className="input"
+              name="paymentTermsDays"
+              dir="ltr"
+              inputMode="numeric"
+              maxLength={3}
+              defaultValue={customer?.paymentTermsDays != null ? String(customer.paymentTermsDays) : ""}
+              placeholder="مثلاً ۳۰ — خالی یعنی نقدی"
+            />
+            <span className="muted small">تاریخ سرسید صورتحساب از روی همین عدد پیشنهاد می‌شود.</span>
+          </label>
+        </div>
+
         <label className="field">
           <span>توضیحات (اختیاری)</span>
           <textarea

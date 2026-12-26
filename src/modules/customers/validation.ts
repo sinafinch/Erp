@@ -60,6 +60,7 @@ export type CustomerInputRaw = {
   city?: string;
   address?: string;
   postalCode?: string;
+  paymentTermsDays?: string;
   notes?: string;
   isActive?: boolean;
   tagIds?: string[];
@@ -77,6 +78,7 @@ export type CustomerData = {
   city: string | null;
   address: string | null;
   postalCode: string | null;
+  paymentTermsDays: number | null;
   notes: string | null;
   isActive: boolean;
 };
@@ -144,6 +146,18 @@ export function validateCustomerInput(raw: CustomerInputRaw): {
     if (!/^\d{10}$/.test(postalCode)) throw new AppError("کد پستی باید ۱۰ رقم باشد.");
   }
 
+  // Payment term in days (0..365); empty = cash (0 days).
+  let paymentTermsDays: number | null = null;
+  const termsRaw = toLatinDigits(cleanText(raw.paymentTermsDays)).replace(/[\s-]/g, "");
+  if (termsRaw !== "") {
+    if (!/^\d{1,3}$/.test(termsRaw)) {
+      throw new AppError("مهلت پرداخت باید عدد صحیح بین ۰ تا ۳۶۵ روز باشد.");
+    }
+    const days = Number(termsRaw);
+    if (days > 365) throw new AppError("مهلت پرداخت باید عدد صحیح بین ۰ تا ۳۶۵ روز باشد.");
+    paymentTermsDays = days;
+  }
+
   const notes = optional(cleanMultiline(raw.notes));
   if (notes && notes.length > 2000) throw new AppError("توضیحات خیلی بلند است.");
 
@@ -161,6 +175,7 @@ export function validateCustomerInput(raw: CustomerInputRaw): {
       city,
       address,
       postalCode,
+      paymentTermsDays,
       notes,
       isActive: raw.isActive !== false,
     },
