@@ -62,6 +62,10 @@ export const inventoryTransactions = pgTable(
     reversalOfId: uuid("reversal_of_id")
       .unique()
       .references((): AnyPgColumn => inventoryTransactions.id, { onDelete: "set null" }),
+    // Link to the purchase invoice and its line when the row came from receiving goods.
+    // Plain ids (no foreign key) to keep the inventory schema free of purchasing imports.
+    purchaseInvoiceId: uuid("purchase_invoice_id"),
+    purchaseInvoiceItemId: uuid("purchase_invoice_item_id"),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdByName: varchar("created_by_name", { length: 120 }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -72,6 +76,7 @@ export const inventoryTransactions = pgTable(
     index("inventory_transactions_occurred_idx").on(t.occurredOn),
     index("inventory_transactions_order_idx").on(t.orderId),
     index("inventory_transactions_job_idx").on(t.jobId),
+    index("inventory_transactions_purchase_invoice_idx").on(t.purchaseInvoiceId),
   ],
 );
 

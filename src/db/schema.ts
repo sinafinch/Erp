@@ -8,3 +8,4 @@ export * from "../modules/orders/schema";
 export * from "../modules/files/schema";
 export * from "../modules/production/schema";
 export * from "../modules/inventory/schema";
+export * from "../modules/purchasing/schema";

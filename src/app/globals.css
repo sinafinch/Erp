@@ -2020,3 +2020,71 @@ tr.low-row {
   gap: 6px;
   align-items: center;
 }
+
+/* ---------- purchasing (section 9) ---------- */
+.item-picker {
+  max-height: 260px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: grid;
+  gap: 6px;
+  background: var(--surface-soft);
+}
+
+.plain-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.totals-box {
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.totals-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px dashed var(--border);
+}
+
+.totals-row dt {
+  color: var(--muted);
+}
+
+.totals-row dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.totals-final {
+  border-bottom: none;
+  padding-top: 10px;
+  font-size: 1.05rem;
+}
+
+.totals-final dt {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.invoice-lines td {
+  vertical-align: top;
+}
+
+.invoice-lines .input-sm {
+  min-width: 80px;
+}
+
+.invoice-lines .num-input {
+  width: 100px;
+}

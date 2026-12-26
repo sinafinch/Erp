@@ -18,6 +18,7 @@ import {
   type TransactionInputRaw,
 } from "./validation";
 import { orders, jobs } from "../orders/schema";
+import { purchaseInvoices } from "../purchasing/schema";
 import { customers } from "../customers/schema";
 
 export type InventoryActor = { id: string; fullName: string; permissions: readonly string[] };
@@ -86,6 +87,11 @@ export type TransactionRow = {
   orderNumber: string | null;
   jobId: string | null;
   jobDescription: string | null;
+  /** Purchase invoice that created this row on receipt (null for manual rows). */
+  purchaseInvoiceId: string | null;
+  /** Purchase invoice line that created this row on receipt (null for other rows). */
+  purchaseInvoiceItemId: string | null;
+  purchaseInvoiceNumber: string | null;
   createdByName: string | null;
   reversalOfId: string | null;
   /** Id of the reversal row that reverses this row, when it was reversed. */
@@ -96,6 +102,7 @@ export type TransactionListParams = {
   itemId?: string;
   warehouseId?: string;
   type?: string;
+  purchaseInvoiceId?: string;
   page?: number;
   pageSize?: number;
 };
@@ -507,6 +514,9 @@ function transactionQuery(db: Db) {
       orderNumber: orders.number,
       jobId: inventoryTransactions.jobId,
       jobDescription: jobs.description,
+      purchaseInvoiceId: inventoryTransactions.purchaseInvoiceId,
+      purchaseInvoiceItemId: inventoryTransactions.purchaseInvoiceItemId,
+      purchaseInvoiceNumber: purchaseInvoices.number,
       createdByName: inventoryTransactions.createdByName,
       reversalOfId: inventoryTransactions.reversalOfId,
       reversedById: reversal.id,
@@ -517,6 +527,7 @@ function transactionQuery(db: Db) {
     .leftJoin(orders, eq(inventoryTransactions.orderId, orders.id))
     .leftJoin(jobs, eq(inventoryTransactions.jobId, jobs.id))
     .leftJoin(reversal, eq(reversal.reversalOfId, inventoryTransactions.id))
+    .leftJoin(purchaseInvoices, eq(inventoryTransactions.purchaseInvoiceId, purchaseInvoices.id))
     .$dynamic();
 }
 
@@ -538,6 +549,9 @@ type TransactionSelectRow = {
   orderNumber: string | null;
   jobId: string | null;
   jobDescription: string | null;
+  purchaseInvoiceId: string | null;
+  purchaseInvoiceItemId: string | null;
+  purchaseInvoiceNumber: string | null;
   createdByName: string | null;
   reversalOfId: string | null;
   reversedById: string | null;
@@ -559,6 +573,9 @@ function transactionFilters(params: TransactionListParams): SQL | undefined {
   if (params.warehouseId) conditions.push(eq(inventoryTransactions.warehouseId, params.warehouseId));
   if (params.type && isTransactionType(params.type)) {
     conditions.push(eq(inventoryTransactions.type, params.type));
+  }
+  if (params.purchaseInvoiceId) {
+    conditions.push(eq(inventoryTransactions.purchaseInvoiceId, params.purchaseInvoiceId));
   }
   return conditions.length > 0 ? and(...conditions) : undefined;
 }
@@ -747,15 +764,12 @@ export async function createTransaction(
  * Reverses a transaction: adds a new row with the opposite effect. Rows are
  * never deleted or edited; each row can be reversed only once.
  */
-export async function reverseTransaction(
+async function reverseCore(
   db: Db,
-  actor: InventoryActor,
+  actor: { id: string; fullName: string },
   transactionId: string,
-  rawNote = "",
+  note: string | null,
 ): Promise<{ id: string; itemId: string; quantity: number }> {
-  assertManage(actor);
-  const note = validateReversalNote(rawNote);
-
   const [original] = await db
     .select()
     .from(inventoryTransactions)
@@ -805,12 +819,91 @@ export async function reverseTransaction(
       orderId: original.orderId,
       jobId: original.jobId,
       reversalOfId: original.id,
+      // A reversal of a purchase receipt stays linked to the same invoice and line,
+      // so the invoice page shows the whole story of that row.
+      purchaseInvoiceId: original.purchaseInvoiceId,
+      purchaseInvoiceItemId: original.purchaseInvoiceItemId,
       createdBy: actor.id,
       createdByName: actor.fullName,
     })
     .returning();
 
   return { id: created.id, itemId: original.itemId, quantity: effect };
+}
+
+/**
+ * Reverses a transaction as a warehouse user: needs inventory.manage.
+ * Rows are never deleted or edited; each row can be reversed only once.
+ */
+export async function reverseTransaction(
+  db: Db,
+  actor: InventoryActor,
+  transactionId: string,
+  rawNote = "",
+): Promise<{ id: string; itemId: string; quantity: number }> {
+  assertManage(actor);
+  return reverseCore(db, actor, transactionId, validateReversalNote(rawNote));
+}
+
+/**
+ * Reverses a transaction on behalf of another module (for example cancelling or
+ * correcting a received purchase invoice). The caller checks its own permission;
+ * the same rules as reverseTransaction apply (once per row, never negative).
+ */
+export async function reverseLinkedTransaction(
+  db: Db,
+  actor: { id: string; fullName: string },
+  transactionId: string,
+  note = "",
+): Promise<{ id: string; itemId: string; quantity: number }> {
+  return reverseCore(db, actor, transactionId, validateReversalNote(note));
+}
+
+/**
+ * Records an «in» (purchase) row for a tracked item on behalf of the purchasing
+ * module, linked to the purchase invoice and its line. The caller checks permission.
+ */
+export async function recordPurchaseReceipt(
+  db: Db,
+  actor: { id: string; fullName: string },
+  input: {
+    itemId: string;
+    warehouseId: string;
+    quantity: number;
+    occurredOn: string;
+    purchaseInvoiceId: string;
+    purchaseInvoiceItemId: string;
+    note?: string;
+  },
+): Promise<{ id: string }> {
+  if (!(input.quantity > 0)) throw new AppError("تعداد گردش ورود باید مثبت باشد.");
+  const [item] = await db
+    .select({ id: catalogItems.id, trackInventory: catalogItems.trackInventory })
+    .from(catalogItems)
+    .where(eq(catalogItems.id, input.itemId))
+    .limit(1);
+  if (!item) throw new AppError("کالا پیدا نشد.");
+  if (!item.trackInventory) throw new AppError("این کالا انبارداری ندارد.");
+  const warehouse = await getWarehouseRow(db, input.warehouseId);
+  if (!warehouse) throw new AppError("انبار انتخاب‌شده پیدا نشد.");
+
+  const [created] = await db
+    .insert(inventoryTransactions)
+    .values({
+      itemId: input.itemId,
+      warehouseId: input.warehouseId,
+      type: "in",
+      quantity: round3(input.quantity),
+      countedQuantity: null,
+      occurredOn: input.occurredOn,
+      note: input.note ?? null,
+      purchaseInvoiceId: input.purchaseInvoiceId,
+      purchaseInvoiceItemId: input.purchaseInvoiceItemId,
+      createdBy: actor.id,
+      createdByName: actor.fullName,
+    })
+    .returning();
+  return { id: created.id };
 }
 
 // ---------- stats ----------
@@ -891,6 +984,7 @@ export async function exportTransactionsCsv(
       "مقدار شمارش‌شده",
       "سفارش",
       "کار",
+      "فاکتور خرید",
       "کاربر",
       "توضیح",
     ],
@@ -904,6 +998,7 @@ export async function exportTransactionsCsv(
       row.countedQuantity === null ? "" : round3(Number(row.countedQuantity)),
       row.orderNumber ?? "",
       row.jobDescription ?? "",
+      row.purchaseInvoiceNumber ?? "",
       row.createdByName ?? "",
       row.note ?? "",
     ]),

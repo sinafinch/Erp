@@ -25,7 +25,7 @@ export function TransactionsTable({ rows, canManage, hideItem = false }: Props) 
             <th>انبار</th>
             <th>نوع</th>
             <th>مقدار</th>
-            <th>سفارش / کار</th>
+            <th>سفارش / کار / فاکتور خرید</th>
             <th>کاربر</th>
             <th>توضیح</th>
             {canManage && <th>عملیات</th>}
@@ -79,6 +79,11 @@ export function TransactionsTable({ rows, canManage, hideItem = false }: Props) 
                   <span className="muted">—</span>
                 )}
                 {row.jobDescription && <span className="item-sub">{row.jobDescription}</span>}
+                {row.purchaseInvoiceId && row.purchaseInvoiceNumber && (
+                  <Link className="item-sub link" href={`/purchasing/${row.purchaseInvoiceId}`}>
+                    فاکتور خرید {row.purchaseInvoiceNumber}
+                  </Link>
+                )}
               </td>
               <td>{row.createdByName ?? "—"}</td>
               <td>

@@ -771,7 +771,7 @@ describe("CSV export", () => {
     const txCsv = await svc.exportTransactionsCsv(db);
     const txLines = txCsv.replace(/^\uFEFF/, "").trim().split(/\r\n/);
     expect(txLines[0]).toBe(
-      "تاریخ,کد کالا,نام کالا,انبار,نوع گردش,تعداد,مقدار شمارش‌شده,سفارش,کار,کاربر,توضیح",
+      "تاریخ,کد کالا,نام کالا,انبار,نوع گردش,تعداد,مقدار شمارش‌شده,سفارش,کار,فاکتور خرید,کاربر,توضیح",
     );
     expect(txCsv).toContain("خرید اولیه");
     expect(txCsv).toContain("معکوس گردش");

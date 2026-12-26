@@ -23,6 +23,9 @@ export const PERMISSIONS = [
   { key: "inventory.view", label: "دیدن موجودی و گردش‌های انبار" },
   { key: "inventory.manage", label: "مدیریت انبارها و ثبت همه گردش‌های انبار" },
   { key: "inventory.issue", label: "ثبت خروج مواد از انبار" },
+  { key: "purchasing.view", label: "دیدن تأمین‌کنندگان و فاکتورهای خرید" },
+  { key: "purchasing.manage", label: "ساختن و ویرایش تأمین‌کنندگان و فاکتورهای خرید" },
+  { key: "purchasing.receive", label: "ثبت دریافت کالای فاکتور خرید" },
 ] as const;
 
 export type PermissionKey = (typeof PERMISSIONS)[number]["key"];
@@ -85,6 +88,9 @@ export const DEFAULT_ROLES = [
       "inventory.view",
       "inventory.manage",
       "inventory.issue",
+      "purchasing.view",
+      "purchasing.manage",
+      "purchasing.receive",
     ] as PermissionKey[],
   },
   {
@@ -104,6 +110,8 @@ export const DEFAULT_ROLES = [
       "production.update_own_stage",
       "inventory.view",
       "inventory.issue",
+      "purchasing.view",
+      "purchasing.receive",
     ] as PermissionKey[],
   },
 ] as const;

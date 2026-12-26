@@ -32,6 +32,12 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
   } else if (hasPermission(user.permissions, "inventory.issue")) {
     items.push({ href: "/inventory/new", label: "ثبت خروج انبار" });
   }
+  if (
+    hasPermission(user.permissions, "purchasing.view") ||
+    hasPermission(user.permissions, "purchasing.receive")
+  ) {
+    items.push({ href: "/purchasing", label: "خرید و تأمین‌کنندگان" });
+  }
   if (hasPermission(user.permissions, "users.view")) {
     items.push({ href: "/users", label: "کاربران" });
   }

@@ -5,13 +5,14 @@ import { toPersianDigits } from "@/lib/format";
 import { requireUser } from "@/modules/auth/guard";
 import { hasPermission } from "@/modules/auth/permissions";
 import { listRoles, listUsers } from "@/modules/auth/service";
-import { formatNumber } from "@/modules/catalog/format";
+import { formatNumber, formatPrice } from "@/modules/catalog/format";
 import { getCatalogStats, type CatalogStats } from "@/modules/catalog/service";
 import { getCustomerStats } from "@/modules/customers/service";
 import { getAwaitingProofCount } from "@/modules/files/service";
 import { getOrderStats, type OrderStats } from "@/modules/orders/service";
 import { getInventoryStats, type InventoryStats } from "@/modules/inventory/service";
 import { getProductionStats, type ProductionStats } from "@/modules/production/service";
+import { getPurchaseStats, type PurchaseStats } from "@/modules/purchasing/service";
 import { getQuoteStats, type QuoteStats } from "@/modules/quotes/service";
 import { currencyLabel, getCurrency } from "@/modules/settings/service";
 
@@ -27,7 +28,7 @@ const MODULES = [
   { title: "پیش از چاپ و مدیریت فایل‌ها", ready: true },
   { title: "مراحل تولید و زمان‌بندی", ready: true },
   { title: "انبار", ready: true },
-  { title: "خرید و تأمین‌کنندگان", ready: false },
+  { title: "خرید و تأمین‌کنندگان", ready: true },
   { title: "صورت‌حساب، پرداخت و حسابداری", ready: false },
   { title: "کارمندان و شیفت‌ها", ready: false },
   { title: "گزارش‌ها و داشبورد", ready: false },
@@ -51,6 +52,7 @@ export default async function DashboardPage({
   const canApproveProof = hasPermission(user.permissions, "prepress.approve");
   const canSeeProduction = hasPermission(user.permissions, "production.view");
   const canSeeInventory = hasPermission(user.permissions, "inventory.view");
+  const canSeePurchasing = hasPermission(user.permissions, "purchasing.view");
 
   const db = await getDb();
 
@@ -92,6 +94,11 @@ export default async function DashboardPage({
   let inventoryCurrency = "";
   if (inventoryStats) {
     inventoryCurrency = currencyLabel(await getCurrency(db));
+  }
+
+  let purchaseStats: PurchaseStats | null = null;
+  if (canSeePurchasing) {
+    purchaseStats = await getPurchaseStats(db);
   }
 
   let activeUsers = 0;
@@ -262,6 +269,30 @@ export default async function DashboardPage({
         </section>
       )}
 
+      {purchaseStats && (
+        <section className="stack">
+          <h2 className="section-title">خرید و تأمین‌کنندگان</h2>
+          <div className="stats">
+            <div className="card stat">
+              <span className="stat-label">فاکتورهای منتظر کالا</span>
+              <strong className={purchaseStats.awaitingGoods > 0 ? "stat-value stat-danger" : "stat-value"}>
+                {toPersianDigits(purchaseStats.awaitingGoods)}
+              </strong>
+            </div>
+            <div className="card stat">
+              <span className="stat-label">فاکتورهای خرید این ماه</span>
+              <strong className="stat-value">{toPersianDigits(purchaseStats.monthCount)}</strong>
+            </div>
+            <div className="card stat">
+              <span className="stat-label">مبلغ خرید این ماه</span>
+              <strong className="stat-value">
+                {formatPrice(purchaseStats.monthTotal, currencyLabel(purchaseStats.currency))}
+              </strong>
+            </div>
+          </div>
+        </section>
+      )}
+
       {canSeeUsers && (
         <section className="stats">
           <div className="card stat">
@@ -336,6 +367,11 @@ export default async function DashboardPage({
         {canSeeInventory && (
           <Link className="btn btn-secondary" href="/inventory">
             انبار
+          </Link>
+        )}
+        {canSeePurchasing && (
+          <Link className="btn btn-secondary" href="/purchasing">
+            خرید و تأمین‌کنندگان
           </Link>
         )}
         {canSeeUsers && (

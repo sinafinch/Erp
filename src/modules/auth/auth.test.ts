@@ -198,6 +198,8 @@ describe("users", () => {
       "production.update_own_stage",
       "inventory.view",
       "inventory.issue",
+      "purchasing.view",
+      "purchasing.receive",
     ]);
   });
 
