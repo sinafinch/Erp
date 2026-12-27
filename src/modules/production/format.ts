@@ -28,6 +28,15 @@ export function formatDuration(minutes: number): string {
   return parts.join(" و ");
 }
 
+const quantityFormatter = new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 3 });
+
+/** Formats a quantity with Persian digits and up to three decimals, for example «۵٬۰۰۰». */
+export function formatQuantity(value: number): string {
+  if (!Number.isFinite(value)) return "—";
+  const rounded = Math.round(value * 1000) / 1000;
+  return quantityFormatter.format(Object.is(rounded, -0) ? 0 : rounded);
+}
+
 /** «۱۴:۰۰ تا ۱۵:۳۰» or a dash when nothing is planned. */
 export function formatTimeRange(start: Date | null, end: Date | null): string {
   if (!start && !end) return "—";

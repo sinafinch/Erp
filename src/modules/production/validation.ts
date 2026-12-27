@@ -2,11 +2,19 @@ import { toPersianDigits } from "../../lib/format";
 import { AppError } from "../auth/errors";
 import { toLatinDigits } from "../customers/validation";
 import { addMinutes, tehranLocalToDate } from "./schedule";
-import { isStationKind, type StationKind } from "./status";
+import {
+  isStationKind,
+  MAX_STAGE_DURATION_MINUTES,
+  MIN_STAGE_DURATION_MINUTES,
+  type StationKind,
+} from "./status";
 
-export const MAX_STAGE_DURATION_MINUTES = 7 * 24 * 60;
+export { MAX_STAGE_DURATION_MINUTES, MIN_STAGE_DURATION_MINUTES };
 export const MAX_TEMPLATE_STAGES = 30;
-export const MIN_STAGE_DURATION_MINUTES = 5;
+export const MAX_STAGE_PAPER_LENGTH = 200;
+export const MAX_STAGE_INK_CODE_LENGTH = 100;
+/** Largest quantity that fits the numeric(14, 3) columns (تعداد چاپ و ضایعات). */
+export const MAX_PRODUCED_QUANTITY = 1_000_000_000_000;
 
 // ---------- stations ----------
 
@@ -25,7 +33,12 @@ export function validateStationInput(raw: { name: string; kind: string }): {
 // ---------- template stages ----------
 
 /** Stage entries of a template that come from the browser, before validation. */
-export type TemplateStageRaw = { name: string; stationId: string; durationMinutes: string };
+export type TemplateStageRaw = {
+  name: string;
+  stationId: string;
+  setupMinutes: string;
+  minutesPer1000: string;
+};
 
 export function parseTemplateStagesJson(raw: unknown): TemplateStageRaw[] {
   let data: unknown;
@@ -38,13 +51,13 @@ export function parseTemplateStagesJson(raw: unknown): TemplateStageRaw[] {
   return data.map((item) => {
     if (!item || typeof item !== "object") throw new AppError("فهرست مراحل الگو معتبر نیست.");
     const record = item as Record<string, unknown>;
+    const text = (value: unknown) =>
+      typeof value === "string" ? value : value === undefined || value === null ? "" : String(value);
     return {
-      name: typeof record.name === "string" ? record.name : "",
-      stationId: typeof record.stationId === "string" ? record.stationId : "",
-      durationMinutes:
-        typeof record.durationMinutes === "string"
-          ? record.durationMinutes
-          : String(record.durationMinutes ?? ""),
+      name: text(record.name),
+      stationId: text(record.stationId),
+      setupMinutes: text(record.setupMinutes),
+      minutesPer1000: text(record.minutesPer1000),
     };
   });
 }
@@ -61,10 +74,41 @@ export function parseDurationMinutes(raw: string): number {
   return value;
 }
 
+/** Setup time of a stage in minutes: zero or more, up to 7 days. Persian digits are accepted. */
+export function parseSetupMinutes(raw: string): number {
+  const text = (raw ?? "").trim();
+  const value = text === "" ? NaN : Number(toLatinDigits(text));
+  if (!Number.isFinite(value) || !Number.isInteger(value)) {
+    throw new AppError("زمان آماده‌سازی را به دقیقه و عدد صحیح وارد کنید.");
+  }
+  if (value < 0 || value > MAX_STAGE_DURATION_MINUTES) {
+    throw new AppError("زمان آماده‌سازی باید بین ۰ تا ۷ روز باشد.");
+  }
+  return value;
+}
+
+/** Minutes needed per 1000 units of a stage: zero or more, up to 7 days. Persian digits are accepted. */
+export function parseMinutesPer1000(raw: string): number {
+  const text = (raw ?? "").trim();
+  const value = text === "" ? NaN : Number(toLatinDigits(text));
+  if (!Number.isFinite(value) || !Number.isInteger(value)) {
+    throw new AppError("مدت هر ۱۰۰۰ واحد را به دقیقه و عدد صحیح وارد کنید.");
+  }
+  if (value < 0 || value > MAX_STAGE_DURATION_MINUTES) {
+    throw new AppError("مدت هر ۱۰۰۰ واحد باید بین ۰ تا ۷ روز باشد.");
+  }
+  return value;
+}
+
 export type TemplateInput = {
   name: string;
   description: string | null;
-  stages: Array<{ name: string; stationId: string; durationMinutes: number }>;
+  stages: Array<{
+    name: string;
+    stationId: string;
+    setupMinutes: number;
+    minutesPer1000: number;
+  }>;
 };
 
 export function validateTemplateInput(raw: {
@@ -92,14 +136,60 @@ export function validateTemplateInput(raw: {
     if (!stageName) throw new AppError(`${label}: نام مرحله را بنویسید.`);
     if (stageName.length > 120) throw new AppError(`${label}: نام مرحله حداکثر ۱۲۰ نویسه است.`);
     if (!stage.stationId) throw new AppError(`${label}: ایستگاه را انتخاب کنید.`);
+    let setupMinutes: number;
+    let minutesPer1000: number;
+    try {
+      setupMinutes = parseSetupMinutes(stage.setupMinutes);
+      minutesPer1000 = parseMinutesPer1000(stage.minutesPer1000);
+    } catch (error) {
+      throw new AppError(`${label}: ${(error as Error).message}`);
+    }
     return {
       name: stageName,
       stationId: stage.stationId,
-      durationMinutes: parseDurationMinutes(stage.durationMinutes),
+      setupMinutes,
+      minutesPer1000,
     };
   });
 
   return { name, description, stages };
+}
+
+// ---------- quantities and real times ----------
+
+function cleanQuantityText(raw: string | number | null | undefined): string {
+  return toLatinDigits(String(raw ?? ""))
+    .replace(/[,\s٬،]/g, "")
+    .replace(/[٫\u066B]/g, ".");
+}
+
+/**
+ * Parses an optional produced quantity (تعداد چاپ، تعداد ضایعات).
+ * Empty text gives null; zero or more, up to three decimals; Persian digits are accepted.
+ */
+export function parseOptionalQuantity(
+  raw: string | number | null | undefined,
+  label: string,
+): number | null {
+  const cleaned = cleanQuantityText(raw);
+  if (cleaned === "") return null;
+  if (!/^\d+(\.\d{1,3})?$/.test(cleaned)) {
+    throw new AppError(`${label} باید عدد مثبت یا صفر باشد (حداکثر ۳ رقم اعشار).`);
+  }
+  const value = Number(cleaned);
+  if (!Number.isFinite(value) || value < 0 || value > MAX_PRODUCED_QUANTITY) {
+    throw new AppError(`${label} باید عدد مثبت یا صفر باشد (حداکثر ۳ رقم اعشار).`);
+  }
+  return Math.round(value * 1000) / 1000;
+}
+
+/** Parses an optional Tehran local time from a datetime-local value. Empty text gives null. */
+export function parseOptionalActualTime(raw: string | undefined, label: string): Date | null {
+  const text = (raw ?? "").trim();
+  if (!text) return null;
+  const date = tehranLocalToDate(text);
+  if (!date) throw new AppError(`${label} معتبر نیست.`);
+  return date;
 }
 
 // ---------- job stages ----------
@@ -112,6 +202,15 @@ export type StageFormRaw = {
   plannedStart: string;
   plannedEnd: string;
   note: string;
+  /** Optional: when omitted, the setup time equals the duration and the speed is zero. */
+  setupMinutes?: string;
+  minutesPer1000?: string;
+  paper?: string;
+  inkCode?: string;
+  printedQuantity?: string;
+  wasteQuantity?: string;
+  actualStart?: string;
+  actualEnd?: string;
 };
 
 export type StageData = {
@@ -119,15 +218,23 @@ export type StageData = {
   stationId: string;
   assigneeId: string | null;
   durationMinutes: number;
+  setupMinutes: number;
+  minutesPer1000: number;
   plannedStart: Date | null;
   plannedEnd: Date | null;
+  actualStart: Date | null;
+  actualEnd: Date | null;
+  printedQuantity: number | null;
+  wasteQuantity: number | null;
+  paper: string | null;
+  inkCode: string | null;
   note: string | null;
 };
 
 /**
  * Validates a stage of a job route. Times come as Tehran local values
- * ("YYYY-MM-DDTHH:mm" from datetime-local). When only the start is given,
- * the end is the start plus the estimated duration.
+ * ("YYYY-MM-DDTHH:mm" from datetime-local). When only the planned start is given,
+ * the planned end is the start plus the estimated duration.
  */
 export function validateStageInput(raw: StageFormRaw): StageData {
   const name = (raw.name ?? "").trim();
@@ -138,6 +245,10 @@ export function validateStageInput(raw: StageFormRaw): StageData {
   if (!stationId) throw new AppError("ایستگاه مرحله را انتخاب کنید.");
 
   const durationMinutes = parseDurationMinutes(raw.durationMinutes);
+  const setupMinutes =
+    raw.setupMinutes === undefined ? durationMinutes : parseSetupMinutes(raw.setupMinutes);
+  const minutesPer1000 =
+    raw.minutesPer1000 === undefined ? 0 : parseMinutesPer1000(raw.minutesPer1000);
 
   const startRaw = (raw.plannedStart ?? "").trim();
   const endRaw = (raw.plannedEnd ?? "").trim();
@@ -162,11 +273,48 @@ export function validateStageInput(raw: StageFormRaw): StageData {
     throw new AppError("زمان پایان باید بعد از زمان شروع باشد.");
   }
 
+  const actualStart = parseOptionalActualTime(raw.actualStart, "زمان شروع واقعی");
+  const actualEnd = parseOptionalActualTime(raw.actualEnd, "زمان پایان واقعی");
+  if (actualEnd && !actualStart) {
+    throw new AppError("برای زمان پایان واقعی، زمان شروع واقعی را هم وارد کنید.");
+  }
+  if (actualStart && actualEnd && actualEnd.getTime() <= actualStart.getTime()) {
+    throw new AppError("زمان پایان واقعی باید بعد از زمان شروع واقعی باشد.");
+  }
+
+  const printedQuantity = parseOptionalQuantity(raw.printedQuantity, "تعداد چاپ");
+  const wasteQuantity = parseOptionalQuantity(raw.wasteQuantity, "تعداد ضایعات");
+
+  const paper = (raw.paper ?? "").trim() || null;
+  if (paper && paper.length > MAX_STAGE_PAPER_LENGTH) {
+    throw new AppError(`کاغذ حداکثر ${toPersianDigits(MAX_STAGE_PAPER_LENGTH)} نویسه است.`);
+  }
+  const inkCode = (raw.inkCode ?? "").trim() || null;
+  if (inkCode && inkCode.length > MAX_STAGE_INK_CODE_LENGTH) {
+    throw new AppError(`کد مرکب حداکثر ${toPersianDigits(MAX_STAGE_INK_CODE_LENGTH)} نویسه است.`);
+  }
+
   const assigneeId = (raw.assigneeId ?? "").trim() || null;
   const note = (raw.note ?? "").trim() || null;
   if (note && note.length > 500) throw new AppError("یادداشت حداکثر ۵۰۰ نویسه است.");
 
-  return { name, stationId, assigneeId, durationMinutes, plannedStart, plannedEnd, note };
+  return {
+    name,
+    stationId,
+    assigneeId,
+    durationMinutes,
+    setupMinutes,
+    minutesPer1000,
+    plannedStart,
+    plannedEnd,
+    actualStart,
+    actualEnd,
+    printedQuantity,
+    wasteQuantity,
+    paper,
+    inkCode,
+    note,
+  };
 }
 
 export function validateStageNote(raw: string): string | null {

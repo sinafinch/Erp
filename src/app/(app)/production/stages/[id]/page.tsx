@@ -58,15 +58,26 @@ export default async function EditStagePage({ params }: { params: Promise<{ id: 
             mode="edit"
             jobId={data.jobId}
             stageId={data.stage.id}
+            jobQuantity={data.jobQuantity}
             stations={stations}
             users={users.map((user) => ({ id: user.id, name: user.fullName }))}
             defaults={{
               name: data.stage.name,
               stationId: data.stage.stationId,
               assigneeId: data.stage.assigneeId ?? "",
+              setupMinutes: String(data.stage.setupMinutes),
+              minutesPer1000: String(data.stage.minutesPer1000),
               durationMinutes: String(data.stage.durationMinutes),
               plannedStart: dateToTehranLocal(data.stage.plannedStart),
               plannedEnd: dateToTehranLocal(data.stage.plannedEnd),
+              paper: data.stage.paper ?? "",
+              inkCode: data.stage.inkCode ?? "",
+              actualStart: dateToTehranLocal(data.stage.actualStart),
+              actualEnd: dateToTehranLocal(data.stage.actualEnd),
+              printedQuantity:
+                data.stage.printedQuantity === null ? "" : String(data.stage.printedQuantity),
+              wasteQuantity:
+                data.stage.wasteQuantity === null ? "" : String(data.stage.wasteQuantity),
               note: data.stage.note ?? "",
             }}
           />

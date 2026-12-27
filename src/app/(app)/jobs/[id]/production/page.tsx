@@ -13,8 +13,13 @@ import { AutoScheduleButton } from "@/modules/production/components/auto-schedul
 import { StageForm } from "@/modules/production/components/stage-form";
 import { StageRowActions } from "@/modules/production/components/stage-row-actions";
 import { StageStatusForm } from "@/modules/production/components/stage-status-form";
-import { formatDuration, formatTimeRange, stageStatusBadgeClass } from "@/modules/production/format";
-import { formatTehranTime, toTehranDate } from "@/modules/production/schedule";
+import {
+  formatDuration,
+  formatQuantity,
+  formatTimeRange,
+  stageStatusBadgeClass,
+} from "@/modules/production/format";
+import { dateToTehranLocal, formatTehranTime, toTehranDate } from "@/modules/production/schedule";
 import { getJobProduction, listStations, listTemplates } from "@/modules/production/service";
 import { stageStatusLabel } from "@/modules/production/status";
 
@@ -54,7 +59,8 @@ export default async function JobProductionPage({ params }: { params: Promise<{ 
           </div>
           <p className="muted">
             <Link href={`/orders/${detail.orderId}`}>سفارش {detail.orderNumber}</Link> ·{" "}
-            {detail.customerName} · تحویل توافقی {formatJalaliDate(detail.deliveryDate)}
+            {detail.customerName} · تحویل توافقی {formatJalaliDate(detail.deliveryDate)} · تیراژ{" "}
+            {formatQuantity(detail.jobQuantity)}
           </p>
         </div>
         <div className="quick-links">
@@ -140,6 +146,13 @@ export default async function JobProductionPage({ params }: { params: Promise<{ 
                         <span className="line-desc">
                           {toPersianDigits(index + 1)}. {stage.name}
                         </span>
+                        {(stage.paper || stage.inkCode) && (
+                          <span className="item-sub">
+                            {stage.paper ? `کاغذ: ${stage.paper}` : ""}
+                            {stage.paper && stage.inkCode ? " · " : ""}
+                            {stage.inkCode ? `کد مرکب: ${stage.inkCode}` : ""}
+                          </span>
+                        )}
                         {stage.note && <span className="item-sub">یادداشت: {stage.note}</span>}
                         <details className="stage-history">
                           <summary>سابقه ({toPersianDigits(stage.history.length)})</summary>
@@ -164,7 +177,13 @@ export default async function JobProductionPage({ params }: { params: Promise<{ 
                         <span className="line-desc">{stage.stationName}</span>
                       </td>
                       <td>{stage.assigneeName ?? "بدون مسئول"}</td>
-                      <td>{formatDuration(stage.durationMinutes)}</td>
+                      <td>
+                        <span className="line-desc">{formatDuration(stage.durationMinutes)}</span>
+                        <span className="item-sub">
+                          {toPersianDigits(stage.setupMinutes)} دقیقه آماده‌سازی +{" "}
+                          {toPersianDigits(stage.minutesPer1000)} دقیقه هر ۱۰۰۰
+                        </span>
+                      </td>
                       <td>
                         {stage.plannedStart && stage.plannedEnd ? (
                           <>
@@ -188,10 +207,24 @@ export default async function JobProductionPage({ params }: { params: Promise<{ 
                             </span>
                             <span className="item-sub">
                               {stage.actualStart ? formatJalaliDate(toTehranDate(stage.actualStart)) : ""}
+                              {stage.actualMinutes !== null
+                                ? ` · کارکرد: ${formatDuration(stage.actualMinutes)}`
+                                : ""}
                             </span>
                           </>
                         ) : (
                           <span className="muted">—</span>
+                        )}
+                        {(stage.printedQuantity !== null || stage.wasteQuantity !== null) && (
+                          <span className="item-sub">
+                            {stage.printedQuantity !== null
+                              ? `تعداد چاپ: ${formatQuantity(stage.printedQuantity)}`
+                              : ""}
+                            {stage.printedQuantity !== null && stage.wasteQuantity !== null ? " · " : ""}
+                            {stage.wasteQuantity !== null
+                              ? `ضایعات: ${formatQuantity(stage.wasteQuantity)}`
+                              : ""}
+                          </span>
                         )}
                       </td>
                       <td>
@@ -208,7 +241,15 @@ export default async function JobProductionPage({ params }: { params: Promise<{ 
                       <td>
                         <div className="stage-ops">
                           {canChangeStatus && (
-                            <StageStatusForm stageId={stage.id} jobId={stage.jobId} status={stage.status} />
+                            <StageStatusForm
+                              stageId={stage.id}
+                              jobId={stage.jobId}
+                              status={stage.status}
+                              printedQuantity={stage.printedQuantity}
+                              wasteQuantity={stage.wasteQuantity}
+                              actualStart={dateToTehranLocal(stage.actualStart)}
+                              actualEnd={dateToTehranLocal(stage.actualEnd)}
+                            />
                           )}
                           {canChangeStatus && finished && (
                             <span className="muted small">برای بازکردن، «در حال انجام» را بزنید.</span>
@@ -251,6 +292,7 @@ export default async function JobProductionPage({ params }: { params: Promise<{ 
           <StageForm
             mode="add"
             jobId={detail.jobId}
+            jobQuantity={detail.jobQuantity}
             stations={stations.map((station) => ({
               id: station.id,
               name: station.name,

@@ -6,10 +6,30 @@ import { SubmitButton } from "@/components/submit-button";
 import { changeStageStatusAction, type ActionState } from "../actions";
 import { allowedStageTransitions, stageStatusLabel } from "../status";
 
-type Props = { stageId: string; jobId: string; status: string };
+type Props = {
+  stageId: string;
+  jobId: string;
+  status: string;
+  printedQuantity: number | null;
+  wasteQuantity: number | null;
+  actualStart: string;
+  actualEnd: string;
+};
 
-/** Changes the status of one stage (start, finish, pause, resume). */
-export function StageStatusForm({ stageId, jobId, status }: Props) {
+/**
+ * Changes the status of one stage (start, finish, pause, resume) and records
+ * the work log of the station: printed quantity, waste quantity and the real
+ * start and end. With «بدون تغییر وضعیت» only the work log is saved.
+ */
+export function StageStatusForm({
+  stageId,
+  jobId,
+  status,
+  printedQuantity,
+  wasteQuantity,
+  actualStart,
+  actualEnd,
+}: Props) {
   const router = useRouter();
   const [state, formAction] = useActionState(changeStageStatusAction, {} as ActionState);
 
@@ -31,6 +51,7 @@ export function StageStatusForm({ stageId, jobId, status }: Props) {
               {stageStatusLabel(item)}
             </option>
           ))}
+          <option value={status}>بدون تغییر وضعیت</option>
         </select>
         <input
           className="input input-small"
@@ -44,6 +65,42 @@ export function StageStatusForm({ stageId, jobId, status }: Props) {
           ثبت وضعیت
         </SubmitButton>
       </div>
+      <details className="stage-worklog">
+        <summary>اطلاعات کار: چاپ، ضایعات، ساعت</summary>
+        <div className="stage-worklog-grid">
+          <label className="field">
+            <span>شروع واقعی</span>
+            <input className="input input-small" type="datetime-local" name="actualStart" defaultValue={actualStart} />
+          </label>
+          <label className="field">
+            <span>پایان واقعی (هنگام تمام شدن)</span>
+            <input className="input input-small" type="datetime-local" name="actualEnd" defaultValue={actualEnd} />
+          </label>
+          <label className="field">
+            <span>تعداد چاپ</span>
+            <input
+              className="input input-small"
+              type="text"
+              inputMode="decimal"
+              name="printedQuantity"
+              defaultValue={printedQuantity === null ? "" : String(printedQuantity)}
+            />
+          </label>
+          <label className="field">
+            <span>تعداد ضایعات</span>
+            <input
+              className="input input-small"
+              type="text"
+              inputMode="decimal"
+              name="wasteQuantity"
+              defaultValue={wasteQuantity === null ? "" : String(wasteQuantity)}
+            />
+          </label>
+        </div>
+        <p className="muted small">
+          اگر خالی بگذارید، هنگام شروع یا تمام شدن، زمان همان لحظه ثبت می‌شود.
+        </p>
+      </details>
       {state.error && (
         <p className="alert alert-error" role="alert">
           {state.error}

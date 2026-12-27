@@ -27,8 +27,8 @@ export default async function TemplatesPage({
         <div>
           <h1 className="page-title">الگوهای مسیر تولید</h1>
           <p className="muted">
-            ترتیب مراحل تولید با ایستگاه و زمان تخمینی هر مرحله. مسیر هر کار با یک کلیک از این
-            الگوها ساخته می‌شود.
+            ترتیب مراحل تولید با ایستگاه، زمان آماده‌سازی و مدت هر ۱۰۰۰ واحد. مسیر هر کار با یک
+            کلیک از این الگوها ساخته می‌شود و مدت هر مرحله از روی تعداد همان کار حساب می‌شود.
           </p>
         </div>
         <div className="quick-links">
@@ -80,7 +80,9 @@ export default async function TemplatesPage({
                 <h2 className="card-title">
                   {template.name}
                   <span className="badge badge-gray">{toPersianDigits(template.stages.length)} مرحله</span>
-                  <span className="badge badge-blue">{formatDuration(template.totalMinutes)}</span>
+                  <span className="badge badge-blue">
+                    برای ۱۰۰۰ واحد: {formatDuration(template.totalMinutes)}
+                  </span>
                 </h2>
                 {canManage && (
                   <Link
@@ -98,7 +100,10 @@ export default async function TemplatesPage({
                     <span className="module-num">{toPersianDigits(index + 1)}</span>
                     <span className="line-desc">{stage.name}</span>
                     <span className="badge badge-gray">{stage.stationName}</span>
-                    <span className="muted small">{formatDuration(stage.durationMinutes)}</span>
+                    <span className="muted small">
+                      آماده‌سازی {toPersianDigits(stage.setupMinutes)} دقیقه + هر ۱۰۰۰ واحد{" "}
+                      {toPersianDigits(stage.minutesPer1000)} دقیقه
+                    </span>
                   </li>
                 ))}
               </ol>

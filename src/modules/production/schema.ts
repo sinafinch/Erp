@@ -1,4 +1,4 @@
-import { boolean, index, integer, pgTable, timestamp, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
+import { boolean, index, integer, numeric, pgTable, timestamp, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
 import { users } from "../auth/schema";
 import { jobs } from "../orders/schema";
 
@@ -21,7 +21,11 @@ export const productionStations = pgTable(
   (t) => [uniqueIndex("production_stations_name_idx").on(t.name)],
 );
 
-/** Production route templates (الگوی مسیر تولید): an ordered list of stages with a station and a duration. */
+/**
+ * Production route templates (الگوی مسیر تولید): an ordered list of stages.
+ * Every stage stores a setup time and the minutes needed per 1000 units; the
+ * estimated duration of a job stage is calculated from the job quantity.
+ */
 export const productionTemplates = pgTable(
   "production_templates",
   {
@@ -48,7 +52,8 @@ export const productionTemplateStages = pgTable(
     stationId: uuid("station_id")
       .notNull()
       .references(() => productionStations.id, { onDelete: "restrict" }),
-    durationMinutes: integer("duration_minutes").notNull().default(60),
+    setupMinutes: integer("setup_minutes").notNull().default(15),
+    minutesPer1000: integer("minutes_per_1000").notNull().default(0),
   },
   (t) => [index("production_template_stages_template_idx").on(t.templateId)],
 );
@@ -56,7 +61,10 @@ export const productionTemplateStages = pgTable(
 /**
  * Stages of the production route of one job.
  * plannedStart/plannedEnd are the schedule; actualStart/actualEnd are filled
- * when the stage starts and finishes on the floor.
+ * when the stage starts and finishes on the floor. durationMinutes is the
+ * estimate: setupMinutes + minutesPer1000 × (job quantity / 1000), editable.
+ * printedQuantity, wasteQuantity, paper and inkCode are the work log that the
+ * station writes for the job.
  */
 export const jobStages = pgTable(
   "job_stages",
@@ -71,7 +79,13 @@ export const jobStages = pgTable(
       .notNull()
       .references(() => productionStations.id, { onDelete: "restrict" }),
     assigneeId: uuid("assignee_id").references(() => users.id, { onDelete: "set null" }),
+    setupMinutes: integer("setup_minutes").notNull().default(15),
+    minutesPer1000: integer("minutes_per_1000").notNull().default(0),
     durationMinutes: integer("duration_minutes").notNull().default(60),
+    printedQuantity: numeric("printed_quantity", { precision: 14, scale: 3, mode: "number" }),
+    wasteQuantity: numeric("waste_quantity", { precision: 14, scale: 3, mode: "number" }),
+    paper: varchar("paper", { length: 200 }),
+    inkCode: varchar("ink_code", { length: 100 }),
     plannedStart: timestamp("planned_start", { withTimezone: true }),
     plannedEnd: timestamp("planned_end", { withTimezone: true }),
     actualStart: timestamp("actual_start", { withTimezone: true }),

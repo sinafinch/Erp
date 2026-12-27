@@ -2,20 +2,42 @@
 
 import { useActionState, useRef, useState } from "react";
 import { SubmitButton } from "@/components/submit-button";
+import { toPersianDigits } from "@/lib/format";
 import { createTemplateAction, updateTemplateAction, type ActionState } from "../actions";
+import { estimateStageDuration } from "../status";
 
 type StationOption = { id: string; name: string; isActive: boolean };
 
-type Row = { key: number; name: string; stationId: string; durationMinutes: string };
+type Row = {
+  key: number;
+  name: string;
+  stationId: string;
+  setupMinutes: string;
+  minutesPer1000: string;
+};
 
 type Props = {
   mode: "create" | "edit";
   templateId?: string;
   defaultName?: string;
   defaultDescription?: string;
-  defaultStages?: Array<{ name: string; stationId: string; durationMinutes: number }>;
+  defaultStages?: Array<{
+    name: string;
+    stationId: string;
+    setupMinutes: number;
+    minutesPer1000: number;
+  }>;
   stations: StationOption[];
 };
+
+function digitsToNumber(text: string): number {
+  const latin = text
+    .replace(/[۰-۹]/g, (digit) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
+    .replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
+    .trim();
+  const value = Number(latin);
+  return Number.isFinite(value) ? value : 0;
+}
 
 /** Route template form: name, description and ordered stage rows (add, remove, move). */
 export function TemplateForm({
@@ -37,9 +59,18 @@ export function TemplateForm({
           key: index + 1,
           name: stage.name,
           stationId: stage.stationId,
-          durationMinutes: String(stage.durationMinutes),
+          setupMinutes: String(stage.setupMinutes),
+          minutesPer1000: String(stage.minutesPer1000),
         }))
-      : [{ key: 0, name: "", stationId: firstStation, durationMinutes: "60" }],
+      : [
+          {
+            key: 0,
+            name: "",
+            stationId: firstStation,
+            setupMinutes: "20",
+            minutesPer1000: "20",
+          },
+        ],
   );
   const nextKey = useRef(rows.length + 1);
 
@@ -49,7 +80,10 @@ export function TemplateForm({
   const addRow = () => {
     const key = nextKey.current;
     nextKey.current += 1;
-    setRows((current) => [...current, { key, name: "", stationId: firstStation, durationMinutes: "60" }]);
+    setRows((current) => [
+      ...current,
+      { key, name: "", stationId: firstStation, setupMinutes: "20", minutesPer1000: "20" },
+    ]);
   };
   const removeRow = (key: number) => {
     setRows((current) => current.filter((row) => row.key !== key));
@@ -68,7 +102,8 @@ export function TemplateForm({
     rows.map((row) => ({
       name: row.name,
       stationId: row.stationId,
-      durationMinutes: row.durationMinutes,
+      setupMinutes: row.setupMinutes,
+      minutesPer1000: row.minutesPer1000,
     })),
   );
 
@@ -106,6 +141,10 @@ export function TemplateForm({
           افزودن مرحله
         </button>
       </div>
+      <p className="muted small">
+        برای هر مرحله زمان آماده‌سازی و مدت هر ۱۰۰۰ واحد را به دقیقه بنویسید. وقتی الگو روی یک کار
+        اعمال شود، مدت هر مرحله از روی تعداد همان کار حساب می‌شود.
+      </p>
 
       {rows.length === 0 ? (
         <p className="muted">هنوز مرحله‌ای ندارد. «افزودن مرحله» را بزنید.</p>
@@ -117,82 +156,102 @@ export function TemplateForm({
                 <th>#</th>
                 <th>نام مرحله</th>
                 <th>ایستگاه</th>
-                <th>مدت تخمینی (دقیقه)</th>
+                <th>آماده‌سازی (دقیقه)</th>
+                <th>هر ۱۰۰۰ واحد (دقیقه)</th>
+                <th>مدت برای ۱۰۰۰ واحد</th>
                 <th>جابه‌جایی</th>
                 <th>حذف</th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((row, index) => (
-                <tr key={row.key}>
-                  <td className="row-num">{index + 1}</td>
-                  <td>
-                    <input
-                      className="input input-small"
-                      type="text"
-                      aria-label={`نام مرحله ${index + 1}`}
-                      value={row.name}
-                      maxLength={120}
-                      onChange={(event) => update(row.key, { name: event.target.value })}
-                      placeholder="مثلاً چاپ"
-                    />
-                  </td>
-                  <td>
-                    <select
-                      className="input input-small"
-                      aria-label={`ایستگاه مرحله ${index + 1}`}
-                      value={row.stationId}
-                      onChange={(event) => update(row.key, { stationId: event.target.value })}
-                    >
-                      {stations.map((station) => (
-                        <option key={station.id} value={station.id}>
-                          {station.name}
-                          {station.isActive ? "" : " (غیرفعال)"}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td>
-                    <input
-                      className="input input-small"
-                      type="text"
-                      inputMode="numeric"
-                      aria-label={`مدت مرحله ${index + 1}`}
-                      value={row.durationMinutes}
-                      onChange={(event) => update(row.key, { durationMinutes: event.target.value })}
-                    />
-                  </td>
-                  <td>
-                    <div className="row-buttons">
+              {rows.map((row, index) => {
+                const durationFor1000 = estimateStageDuration(
+                  digitsToNumber(row.setupMinutes),
+                  digitsToNumber(row.minutesPer1000),
+                  1000,
+                );
+                return (
+                  <tr key={row.key}>
+                    <td className="row-num">{index + 1}</td>
+                    <td>
+                      <input
+                        className="input input-small"
+                        type="text"
+                        aria-label={`نام مرحله ${index + 1}`}
+                        value={row.name}
+                        maxLength={120}
+                        onChange={(event) => update(row.key, { name: event.target.value })}
+                        placeholder="مثلاً چاپ"
+                      />
+                    </td>
+                    <td>
+                      <select
+                        className="input input-small"
+                        aria-label={`ایستگاه مرحله ${index + 1}`}
+                        value={row.stationId}
+                        onChange={(event) => update(row.key, { stationId: event.target.value })}
+                      >
+                        {stations.map((station) => (
+                          <option key={station.id} value={station.id}>
+                            {station.name}
+                            {station.isActive ? "" : " (غیرفعال)"}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <input
+                        className="input input-small"
+                        type="text"
+                        inputMode="numeric"
+                        aria-label={`زمان آماده‌سازی مرحله ${index + 1}`}
+                        value={row.setupMinutes}
+                        onChange={(event) => update(row.key, { setupMinutes: event.target.value })}
+                      />
+                    </td>
+                    <td>
+                      <input
+                        className="input input-small"
+                        type="text"
+                        inputMode="numeric"
+                        aria-label={`مدت هر ۱۰۰۰ واحد مرحله ${index + 1}`}
+                        value={row.minutesPer1000}
+                        onChange={(event) => update(row.key, { minutesPer1000: event.target.value })}
+                      />
+                    </td>
+                    <td>{toPersianDigits(durationFor1000)} دقیقه</td>
+                    <td>
+                      <div className="row-buttons">
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-small"
+                          onClick={() => moveRow(index, -1)}
+                          disabled={index === 0}
+                        >
+                          بالا
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-small"
+                          onClick={() => moveRow(index, 1)}
+                          disabled={index === rows.length - 1}
+                        >
+                          پایین
+                        </button>
+                      </div>
+                    </td>
+                    <td>
                       <button
                         type="button"
-                        className="btn btn-secondary btn-small"
-                        onClick={() => moveRow(index, -1)}
-                        disabled={index === 0}
+                        className="btn btn-ghost btn-small"
+                        onClick={() => removeRow(row.key)}
                       >
-                        بالا
+                        حذف
                       </button>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-small"
-                        onClick={() => moveRow(index, 1)}
-                        disabled={index === rows.length - 1}
-                      >
-                        پایین
-                      </button>
-                    </div>
-                  </td>
-                  <td>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-small"
-                      onClick={() => removeRow(row.key)}
-                    >
-                      حذف
-                    </button>
-                  </td>
-                </tr>
-              ))}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

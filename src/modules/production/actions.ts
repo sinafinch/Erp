@@ -34,6 +34,14 @@ function stageRaw(formData: FormData): StageFormRaw {
     plannedStart: text(formData, "plannedStart"),
     plannedEnd: text(formData, "plannedEnd"),
     note: text(formData, "note"),
+    setupMinutes: text(formData, "setupMinutes"),
+    minutesPer1000: text(formData, "minutesPer1000"),
+    paper: text(formData, "paper"),
+    inkCode: text(formData, "inkCode"),
+    printedQuantity: text(formData, "printedQuantity"),
+    wasteQuantity: text(formData, "wasteQuantity"),
+    actualStart: text(formData, "actualStart"),
+    actualEnd: text(formData, "actualEnd"),
   };
 }
 
@@ -334,6 +342,10 @@ async function changeStageStatusAs(
     const result = await service.changeStageStatus(db, user, stageId, {
       status: text(formData, "status"),
       note: text(formData, "note"),
+      printedQuantity: text(formData, "printedQuantity"),
+      wasteQuantity: text(formData, "wasteQuantity"),
+      actualStart: text(formData, "actualStart"),
+      actualEnd: text(formData, "actualEnd"),
     });
     revalidateProduction(result.jobId);
     const next = result.nextSuggestion;

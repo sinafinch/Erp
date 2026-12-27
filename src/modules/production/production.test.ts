@@ -32,12 +32,16 @@ import type { ProductionActor } from "./service";
 import {
   allowedStageTransitions,
   canChangeStageStatus,
+  estimateStageDuration,
   isStationKind,
   stageStatusLabel,
   stationKindLabel,
 } from "./status";
 import {
   parseDurationMinutes,
+  parseMinutesPer1000,
+  parseOptionalQuantity,
+  parseSetupMinutes,
   parseTemplateStagesJson,
   validateStageInput,
   validateStageNote,
@@ -85,7 +89,11 @@ async function expectAppError(promise: Promise<unknown>, messagePart?: string) {
   throw new Error("Expected an AppError, but the call succeeded.");
 }
 
-async function createJob(description: string, assigneeId?: string): Promise<{ orderId: string; jobId: string }> {
+async function createJob(
+  description: string,
+  assigneeId?: string,
+  quantity = "1000",
+): Promise<{ orderId: string; jobId: string }> {
   orderSeq += 1;
   const created = await orderSvc.createManualOrder(db, admin, {
     customerId,
@@ -95,7 +103,7 @@ async function createJob(description: string, assigneeId?: string): Promise<{ or
     jobs: [
       {
         description,
-        quantity: "1000",
+        quantity,
         runSize: "1000",
         assigneeId: assigneeId ?? admin.id,
         printSize: "A4",
@@ -310,41 +318,66 @@ describe("validation (pure)", () => {
   });
 
   it("validates a route template and its stages", () => {
+    const stage = (
+      overrides: Partial<{ name: string; stationId: string; setupMinutes: string; minutesPer1000: string }> = {},
+    ) => ({
+      name: "چاپ",
+      stationId: "s1",
+      setupMinutes: "20",
+      minutesPer1000: "40",
+      ...overrides,
+    });
     const ok = validateTemplateInput({
       name: " الگو ",
       description: " ",
       stages: [
-        { name: "چاپ", stationId: "s1", durationMinutes: "۹۰" },
-        { name: "برش", stationId: "s2", durationMinutes: "30" },
+        stage({ setupMinutes: "۳۰", minutesPer1000: "۹۰" }),
+        stage({ name: "برش", stationId: "s2", setupMinutes: "10", minutesPer1000: "0" }),
       ],
     });
     expect(ok).toEqual({
       name: "الگو",
       description: null,
       stages: [
-        { name: "چاپ", stationId: "s1", durationMinutes: 90 },
-        { name: "برش", stationId: "s2", durationMinutes: 30 },
+        { name: "چاپ", stationId: "s1", setupMinutes: 30, minutesPer1000: 90 },
+        { name: "برش", stationId: "s2", setupMinutes: 10, minutesPer1000: 0 },
       ],
     });
-    expect(() => validateTemplateInput({ name: "", description: "", stages: [{ name: "چاپ", stationId: "s1", durationMinutes: "30" }] })).toThrow("نام الگو");
+    expect(() => validateTemplateInput({ name: "", description: "", stages: [stage()] })).toThrow("نام الگو");
     expect(() => validateTemplateInput({ name: "x", description: "", stages: [] })).toThrow("حداقل یک مرحله");
+    expect(() => validateTemplateInput({ name: "x", description: "", stages: [stage({ name: "" })] })).toThrow(
+      "نام مرحله",
+    );
+    expect(() => validateTemplateInput({ name: "x", description: "", stages: [stage({ stationId: "" })] })).toThrow(
+      "ایستگاه",
+    );
+    expect(() => validateTemplateInput({ name: "x", description: "", stages: [stage({ setupMinutes: "abc" })] })).toThrow(
+      "زمان آماده‌سازی",
+    );
+    expect(() => validateTemplateInput({ name: "x", description: "", stages: [stage({ setupMinutes: "-5" })] })).toThrow(
+      "زمان آماده‌سازی",
+    );
     expect(() =>
-      validateTemplateInput({ name: "x", description: "", stages: [{ name: "", stationId: "s1", durationMinutes: "30" }] }),
-    ).toThrow("نام مرحله");
-    expect(() =>
-      validateTemplateInput({ name: "x", description: "", stages: [{ name: "چاپ", stationId: "", durationMinutes: "30" }] }),
-    ).toThrow("ایستگاه");
+      validateTemplateInput({ name: "x", description: "", stages: [stage({ minutesPer1000: "20000" })] }),
+    ).toThrow("هر ۱۰۰۰ واحد");
+
+    expect(parseSetupMinutes(" ۱۵ ")).toBe(15);
+    expect(parseSetupMinutes("0")).toBe(0);
+    expect(() => parseSetupMinutes("")).toThrow("زمان آماده‌سازی");
+    expect(parseMinutesPer1000("۴۰")).toBe(40);
+    expect(() => parseMinutesPer1000("-1")).toThrow("هر ۱۰۰۰ واحد");
+
     expect(() => parseDurationMinutes("abc")).toThrow("عدد صحیح");
     expect(() => parseDurationMinutes("4")).toThrow("بین ۵ دقیقه");
     expect(() => parseDurationMinutes("20000")).toThrow("بین ۵ دقیقه");
     expect(parseDurationMinutes("۶۰")).toBe(60);
 
-    const many = Array.from({ length: 31 }, (_, i) => ({ name: `م${i}`, stationId: "s1", durationMinutes: "10" }));
+    const many = Array.from({ length: 31 }, (_, i) => stage({ name: `م${i}` }));
     expect(() => validateTemplateInput({ name: "x", description: "", stages: many })).toThrow("حداکثر ۳۰");
 
-    expect(parseTemplateStagesJson('[{"name":"چاپ","stationId":"s1","durationMinutes":"30"}]')).toEqual([
-      { name: "چاپ", stationId: "s1", durationMinutes: "30" },
-    ]);
+    expect(
+      parseTemplateStagesJson('[{"name":"چاپ","stationId":"s1","setupMinutes":"15","minutesPer1000":"30"}]'),
+    ).toEqual([{ name: "چاپ", stationId: "s1", setupMinutes: "15", minutesPer1000: "30" }]);
     expect(() => parseTemplateStagesJson("not json")).toThrow("معتبر نیست");
     expect(() => parseTemplateStagesJson('{"a":1}')).toThrow("معتبر نیست");
   });
@@ -386,6 +419,58 @@ describe("validation (pure)", () => {
     expect(validateStageNote(" متن ")).toBe("متن");
     expect(() => validateStageNote("x".repeat(501))).toThrow("حداکثر");
   });
+
+  it("validates the duration basis and the work log of a stage", () => {
+    const base = {
+      name: "چاپ",
+      stationId: "s1",
+      assigneeId: "",
+      durationMinutes: "60",
+      plannedStart: "",
+      plannedEnd: "",
+      note: "",
+    };
+    const plain = validateStageInput(base);
+    expect(plain).toMatchObject({ setupMinutes: 60, minutesPer1000: 0, printedQuantity: null, wasteQuantity: null });
+    expect(plain.paper).toBeNull();
+    expect(plain.inkCode).toBeNull();
+
+    const full = validateStageInput({
+      ...base,
+      setupMinutes: "20",
+      minutesPer1000: "۴۰",
+      paper: " گلاسه ۳۰۰ ",
+      inkCode: " CMYK ",
+      printedQuantity: "۲٬۵۰۰",
+      wasteQuantity: "12.5",
+      actualStart: "2026-12-20T08:00",
+      actualEnd: "2026-12-20T10:15",
+    });
+    expect(full).toMatchObject({
+      setupMinutes: 20,
+      minutesPer1000: 40,
+      paper: "گلاسه ۳۰۰",
+      inkCode: "CMYK",
+      printedQuantity: 2500,
+      wasteQuantity: 12.5,
+    });
+    expect(full.actualStart?.toISOString()).toBe("2026-12-20T04:30:00.000Z");
+    expect(full.actualEnd?.toISOString()).toBe("2026-12-20T06:45:00.000Z");
+
+    expect(() => validateStageInput({ ...base, setupMinutes: "x" })).toThrow("زمان آماده‌سازی");
+    expect(() => validateStageInput({ ...base, minutesPer1000: "x" })).toThrow("هر ۱۰۰۰ واحد");
+    expect(() => validateStageInput({ ...base, printedQuantity: "-1" })).toThrow("تعداد چاپ");
+    expect(() => validateStageInput({ ...base, wasteQuantity: "1.2345" })).toThrow("تعداد ضایعات");
+    expect(() => validateStageInput({ ...base, paper: "x".repeat(201) })).toThrow("کاغذ");
+    expect(() => validateStageInput({ ...base, inkCode: "x".repeat(101) })).toThrow("کد مرکب");
+    expect(() => validateStageInput({ ...base, actualEnd: "2026-12-20T10:00" })).toThrow("زمان شروع واقعی");
+    expect(() =>
+      validateStageInput({ ...base, actualStart: "2026-12-20T10:00", actualEnd: "2026-12-20T09:00" }),
+    ).toThrow("بعد از زمان شروع واقعی");
+
+    expect(parseOptionalQuantity("", "تعداد چاپ")).toBeNull();
+    expect(parseOptionalQuantity("0", "تعداد چاپ")).toBe(0);
+  });
 });
 
 // ---------- permissions ----------
@@ -424,16 +509,28 @@ describe("stations and route templates", () => {
 
     const templates = await svc.listTemplates(db);
     const digital = templates.find((template) => template.name === "چاپ دیجیتال + سلفون + برش")!;
-    expect(digital.stages.map((stage) => [stage.position, stage.name, stage.stationName, stage.durationMinutes])).toEqual([
-      [1, "چاپ دیجیتال", "چاپ دیجیتال", 60],
-      [2, "سلفون", "سلفون", 30],
-      [3, "برش", "برش", 30],
+    expect(
+      digital.stages.map((stage) => [
+        stage.position,
+        stage.name,
+        stage.stationName,
+        stage.setupMinutes,
+        stage.minutesPer1000,
+      ]),
+    ).toEqual([
+      [1, "چاپ دیجیتال", "چاپ دیجیتال", 20, 40],
+      [2, "سلفون", "سلفون", 10, 20],
+      [3, "برش", "برش", 10, 20],
     ]);
+    // sample values: for 1000 units the sample route adds up to 60 + 30 + 30 minutes
     expect(digital.totalMinutes).toBe(120);
     expect(digital.description).toBeTruthy();
 
     const offset = templates.find((template) => template.name === "افست + صحافی")!;
-    expect(offset.stages.map((stage) => stage.name)).toEqual(["چاپ افست", "صحافی"]);
+    expect(offset.stages.map((stage) => [stage.name, stage.setupMinutes, stage.minutesPer1000])).toEqual([
+      ["چاپ افست", 30, 90],
+      ["صحافی", 30, 60],
+    ]);
     expect(offset.totalMinutes).toBe(210);
   });
 
@@ -468,47 +565,55 @@ describe("stations and route templates", () => {
   });
 
   it("creates, edits and deletes a route template", async () => {
+    const oneStage = [{ name: "چاپ", stationId: stationDigital, setupMinutes: "10", minutesPer1000: "20" }];
+    await expectAppError(svc.createTemplate(db, operator, { name: "x", description: "", stages: oneStage }), "دسترسی ندارید");
     await expectAppError(
-      svc.createTemplate(db, operator, { name: "x", description: "", stages: [{ name: "چاپ", stationId: stationDigital, durationMinutes: "30" }] }),
-      "دسترسی ندارید",
-    );
-    await expectAppError(
-      svc.createTemplate(db, admin, { name: "بدون ایستگاه", description: "", stages: [{ name: "چاپ", stationId: EMPTY_ID, durationMinutes: "30" }] }),
+      svc.createTemplate(db, admin, { name: "بدون ایستگاه", description: "", stages: [{ ...oneStage[0], stationId: EMPTY_ID }] }),
       "ایستگاه انتخاب‌شده پیدا نشد",
     );
-    await expectAppError(svc.createTemplate(db, admin, { name: "افست + صحافی", description: "", stages: [{ name: "چاپ", stationId: stationDigital, durationMinutes: "30" }] }), "از قبل وجود دارد");
+    await expectAppError(svc.createTemplate(db, admin, { name: "افست + صحافی", description: "", stages: oneStage }), "از قبل وجود دارد");
 
     const created = await svc.createTemplate(db, admin, {
       name: "سلفون + دایکات",
       description: "برای جلد",
       stages: [
-        { name: "سلفون", stationId: stationLamination, durationMinutes: "۴۵" },
-        { name: "دایکات", stationId: stationDiecut, durationMinutes: "30" },
+        { name: "سلفون", stationId: stationLamination, setupMinutes: "۱۵", minutesPer1000: "30" },
+        { name: "دایکات", stationId: stationDiecut, setupMinutes: "10", minutesPer1000: "20" },
       ],
     });
     let template = (await svc.getTemplate(db, created.id))!;
     expect(template).toMatchObject({ name: "سلفون + دایکات", description: "برای جلد", totalMinutes: 75 });
-    expect(template.stages.map((stage) => [stage.position, stage.name, stage.stationName, stage.durationMinutes])).toEqual([
-      [1, "سلفون", "سلفون", 45],
-      [2, "دایکات", "دایکات", 30],
+    expect(
+      template.stages.map((stage) => [
+        stage.position,
+        stage.name,
+        stage.stationName,
+        stage.setupMinutes,
+        stage.minutesPer1000,
+      ]),
+    ).toEqual([
+      [1, "سلفون", "سلفون", 15, 30],
+      [2, "دایکات", "دایکات", 10, 20],
     ]);
 
     await svc.updateTemplate(db, admin, created.id, {
       name: "دایکات + سلفون",
       description: "",
       stages: [
-        { name: "دایکات", stationId: stationDiecut, durationMinutes: "20" },
-        { name: "سلفون", stationId: stationLamination, durationMinutes: "40" },
-        { name: "برش", stationId: stationCutting, durationMinutes: "15" },
+        { name: "دایکات", stationId: stationDiecut, setupMinutes: "10", minutesPer1000: "10" },
+        { name: "سلفون", stationId: stationLamination, setupMinutes: "10", minutesPer1000: "30" },
+        { name: "برش", stationId: stationCutting, setupMinutes: "5", minutesPer1000: "10" },
       ],
     });
     template = (await svc.getTemplate(db, created.id))!;
     expect(template.name).toBe("دایکات + سلفون");
     expect(template.description).toBeNull();
-    expect(template.stages.map((stage) => [stage.position, stage.name, stage.durationMinutes])).toEqual([
-      [1, "دایکات", 20],
-      [2, "سلفون", 40],
-      [3, "برش", 15],
+    expect(
+      template.stages.map((stage) => [stage.position, stage.name, stage.setupMinutes, stage.minutesPer1000]),
+    ).toEqual([
+      [1, "دایکات", 10, 10],
+      [2, "سلفون", 10, 30],
+      [3, "برش", 5, 10],
     ]);
 
     await expectAppError(svc.updateTemplate(db, admin, EMPTY_ID, { name: "x", description: "", stages: [] }), "پیدا نشد");
@@ -866,6 +971,193 @@ describe("stage status and the scheduling chain", () => {
     const detailB = (await svc.getJobProduction(db, jobB))!;
     const pendingStage = detailB.stages.find((stage) => stage.status === "pending")!;
     expect(pendingStage.isOverdue).toBe(true); // planned 2026-12-25, "now" is later
+  });
+});
+
+// ---------- duration from quantity and station work log ----------
+
+describe("duration from quantity and station work log", () => {
+  it("calculates the estimate from the setup time and the speed per 1000 units", () => {
+    expect(estimateStageDuration(20, 40, 1000)).toBe(60);
+    expect(estimateStageDuration(20, 40, 2500)).toBe(120); // 20 + ceil(2.5 × 40)
+    expect(estimateStageDuration(20, 40, 500)).toBe(40); // 20 + 20
+    expect(estimateStageDuration(10, 20, 0)).toBe(10);
+    expect(estimateStageDuration(0, 1, 100)).toBe(5); // minimum 5 minutes
+    expect(estimateStageDuration(0, 100, 1_000_000)).toBe(7 * 24 * 60); // clamped to 7 days
+  });
+
+  it("sizes job stages from the job quantity when a template is applied", async () => {
+    const created = await createJob("کارت تیراژ ۲۵۰۰", operator.id, "2500");
+    const template = (await svc.listTemplates(db)).find((item) => item.name === "چاپ دیجیتال + سلفون + برش")!;
+    await svc.applyTemplateToJob(db, admin, created.jobId, { templateId: template.id });
+    let detail = (await svc.getJobProduction(db, created.jobId))!;
+    expect(detail.jobQuantity).toBe(2500);
+    expect(
+      detail.stages.map((stage) => [stage.name, stage.setupMinutes, stage.minutesPer1000, stage.durationMinutes]),
+    ).toEqual([
+      ["چاپ دیجیتال", 20, 40, 120],
+      ["سلفون", 10, 20, 60],
+      ["برش", 10, 20, 60],
+    ]);
+    expect(detail.stages[0].history[0].summary).toContain("از روی تیراژ ۲۵۰۰");
+    expect(detail.stages[0].history[0].summary).toContain("۱۲۰ دقیقه");
+
+    // the manager can overwrite the estimated duration by hand and fill paper and ink code
+    await svc.updateStage(db, admin, detail.stages[0].id, {
+      name: "چاپ دیجیتال",
+      stationId: stationDigital,
+      assigneeId: operator.id,
+      durationMinutes: "۹۰",
+      setupMinutes: "20",
+      minutesPer1000: "40",
+      plannedStart: "",
+      plannedEnd: "",
+      note: "",
+      paper: "گلاسه ۳۰۰",
+      inkCode: "CMYK",
+    });
+    detail = (await svc.getJobProduction(db, created.jobId))!;
+    expect(detail.stages[0]).toMatchObject({
+      durationMinutes: 90,
+      setupMinutes: 20,
+      minutesPer1000: 40,
+      paper: "گلاسه ۳۰۰",
+      inkCode: "CMYK",
+    });
+  });
+
+  it("records printed quantity, waste and real hours by the station for the job", async () => {
+    const created = await createJob("بروشور ایستگاه", operator.id, "2000");
+    const template = (await svc.listTemplates(db)).find((item) => item.name === "چاپ دیجیتال + سلفون + برش")!;
+    await svc.applyTemplateToJob(db, admin, created.jobId, { templateId: template.id });
+    let detail = (await svc.getJobProduction(db, created.jobId))!;
+    const s1 = detail.stages[0];
+    const s2 = detail.stages[1];
+    const s3 = detail.stages[2];
+    expect(detail.stages.map((stage) => stage.durationMinutes)).toEqual([100, 50, 50]); // 2000 units
+    await svc.updateStage(db, admin, s1.id, {
+      name: s1.name,
+      stationId: stationDigital,
+      assigneeId: operator.id,
+      durationMinutes: String(s1.durationMinutes),
+      setupMinutes: "20",
+      minutesPer1000: "40",
+      plannedStart: "",
+      plannedEnd: "",
+      note: "",
+    });
+
+    // start with a given real start and printed quantity (Persian digits)
+    await svc.changeStageStatus(db, operator, s1.id, {
+      status: "in_progress",
+      note: "",
+      actualStart: "2026-12-20T08:00",
+      actualEnd: "",
+      printedQuantity: "۲۰۰۰",
+      wasteQuantity: "",
+    });
+    detail = (await svc.getJobProduction(db, created.jobId))!;
+    expect(detail.stages[0]).toMatchObject({
+      status: "in_progress",
+      printedQuantity: 2000,
+      wasteQuantity: null,
+      actualMinutes: null,
+    });
+    expect(detail.stages[0].actualStart?.toISOString()).toBe("2026-12-20T04:30:00.000Z");
+
+    // finishing: real end, work minutes, waste and the next stage start from the real end
+    const finished = await svc.changeStageStatus(db, operator, s1.id, {
+      status: "done",
+      note: "انجام شد",
+      actualStart: "",
+      actualEnd: "2026-12-20T10:15",
+      printedQuantity: "۱۹۵۰",
+      wasteQuantity: "۵۰",
+    });
+    detail = (await svc.getJobProduction(db, created.jobId))!;
+    expect(detail.stages[0]).toMatchObject({
+      status: "done",
+      printedQuantity: 1950,
+      wasteQuantity: 50,
+      actualMinutes: 135,
+    });
+    expect(detail.stages[0].actualEnd?.toISOString()).toBe("2026-12-20T06:45:00.000Z");
+    expect(detail.stages[0].history[0].summary).toContain("تعداد ضایعات: ۵۰");
+    expect(finished.nextSuggestion?.plannedStart.getTime()).toBe(detail.stages[0].actualEnd!.getTime());
+    expect(detail.stages[1].plannedStart!.getTime()).toBe(detail.stages[0].actualEnd!.getTime());
+
+    // saving only the work log (same status) does not change the status
+    await svc.changeStageStatus(db, operator, s1.id, {
+      status: "done",
+      note: "",
+      printedQuantity: "۱۹۸۰",
+      wasteQuantity: "50",
+    });
+    detail = (await svc.getJobProduction(db, created.jobId))!;
+    expect(detail.stages[0]).toMatchObject({ status: "done", printedQuantity: 1980, wasteQuantity: 50 });
+    expect(detail.stages[0].history[0].summary).toContain("اطلاعات کار ثبت شد");
+    await expectAppError(
+      svc.changeStageStatus(db, operator, s1.id, {
+        status: "done",
+        note: "",
+        printedQuantity: "1980",
+        wasteQuantity: "50",
+      }),
+      "عوض نشده",
+    );
+
+    // the next stage belongs to the operator: work-log validation and real-time order
+    await svc.updateStage(db, admin, s2.id, {
+      name: s2.name,
+      stationId: s2.stationId,
+      assigneeId: operator.id,
+      durationMinutes: String(s2.durationMinutes),
+      setupMinutes: "10",
+      minutesPer1000: "20",
+      plannedStart: "",
+      plannedEnd: "",
+      note: "",
+    });
+    await expectAppError(
+      svc.changeStageStatus(db, operator, s2.id, { status: "in_progress", note: "", printedQuantity: "-5" }),
+      "تعداد چاپ",
+    );
+    await expectAppError(
+      svc.changeStageStatus(db, operator, s2.id, { status: "in_progress", note: "", wasteQuantity: "abc" }),
+      "تعداد ضایعات",
+    );
+    await svc.changeStageStatus(db, operator, s2.id, {
+      status: "in_progress",
+      note: "",
+      actualStart: "2026-12-20T12:00",
+      actualEnd: "",
+      printedQuantity: "",
+      wasteQuantity: "",
+    });
+    await expectAppError(
+      svc.changeStageStatus(db, operator, s2.id, {
+        status: "done",
+        note: "",
+        actualStart: "",
+        actualEnd: "2026-12-20T11:00",
+        printedQuantity: "",
+        wasteQuantity: "",
+      }),
+      "بعد از زمان شروع واقعی",
+    );
+
+    // clean up: finish the second stage and remove the pending third one
+    await svc.changeStageStatus(db, operator, s2.id, {
+      status: "done",
+      note: "",
+      actualStart: "",
+      actualEnd: "2026-12-20T13:00",
+      printedQuantity: "2000",
+      wasteQuantity: "0",
+    });
+    await svc.removeStage(db, admin, s3.id);
+    detail = (await svc.getJobProduction(db, created.jobId))!;
+    expect(detail.stages.map((stage) => stage.status)).toEqual(["done", "done"]);
   });
 });
 

@@ -45,7 +45,8 @@ export default async function EditTemplatePage({ params }: { params: Promise<{ i
           defaultStages={template.stages.map((stage) => ({
             name: stage.name,
             stationId: stage.stationId,
-            durationMinutes: stage.durationMinutes,
+            setupMinutes: stage.setupMinutes,
+            minutesPer1000: stage.minutesPer1000,
           }))}
           stations={stations}
         />

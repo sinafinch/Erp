@@ -92,6 +92,13 @@
       "when": 1798328718993,
       "tag": "0012_reports_permission",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798328798993,
+      "tag": "0013_production_duration_worklog",
+      "breakpoints": true
     }
   ]
 }

@@ -2,9 +2,11 @@
 
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { useActionState, useEffect } from "react";
+import { useActionState, useEffect, useState } from "react";
 import { SubmitButton } from "@/components/submit-button";
+import { toPersianDigits } from "@/lib/format";
 import { addStageAction, updateStageAction, type ActionState } from "../actions";
+import { estimateStageDuration } from "../status";
 
 type Option = { id: string; name: string };
 
@@ -12,33 +14,54 @@ type Props = {
   mode: "add" | "edit";
   jobId: string;
   stageId?: string;
+  /** Quantity (تیراژ) of the job; the suggested duration is calculated from it. */
+  jobQuantity: number;
   stations: Array<{ id: string; name: string; isActive?: boolean }>;
   users: Option[];
   defaults?: {
     name: string;
     stationId: string;
     assigneeId: string;
+    setupMinutes: string;
+    minutesPer1000: string;
     durationMinutes: string;
     plannedStart: string;
     plannedEnd: string;
+    paper: string;
+    inkCode: string;
+    actualStart: string;
+    actualEnd: string;
+    printedQuantity: string;
+    wasteQuantity: string;
     note: string;
   };
 };
 
-const EMPTY = {
-  name: "",
-  stationId: "",
-  assigneeId: "",
-  durationMinutes: "60",
-  plannedStart: "",
-  plannedEnd: "",
-  note: "",
-};
+const DEFAULT_SETUP = "20";
+const DEFAULT_PER_1000 = "20";
 
-/** Add or edit one stage of a job route. Times are Tehran local (datetime-local). */
-export function StageForm({ mode, jobId, stageId = "", stations, users, defaults }: Props) {
+function digitsToNumber(text: string): number {
+  const latin = text
+    .replace(/[۰-۹]/g, (digit) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
+    .replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
+    .trim();
+  const value = Number(latin);
+  return Number.isFinite(value) ? value : 0;
+}
+
+/**
+ * Add or edit one stage of a job route. Times are Tehran local (datetime-local).
+ * The duration is suggested from the job quantity, the setup time and the
+ * minutes per 1000 units; the manager can overwrite it by hand.
+ */
+export function StageForm({ mode, jobId, stageId = "", jobQuantity, stations, users, defaults }: Props) {
   const router = useRouter();
-  const initial = { ...EMPTY, ...defaults };
+  const [setupMinutes, setSetupMinutes] = useState(defaults?.setupMinutes ?? DEFAULT_SETUP);
+  const [minutesPer1000, setMinutesPer1000] = useState(defaults?.minutesPer1000 ?? DEFAULT_PER_1000);
+  const [durationMinutes, setDurationMinutes] = useState(
+    defaults?.durationMinutes ??
+      String(estimateStageDuration(Number(DEFAULT_SETUP), Number(DEFAULT_PER_1000), jobQuantity)),
+  );
   const [state, formAction] = useActionState(
     mode === "add" ? addStageAction : updateStageAction,
     {} as ActionState,
@@ -47,6 +70,14 @@ export function StageForm({ mode, jobId, stageId = "", stations, users, defaults
   useEffect(() => {
     if (state.success) router.refresh();
   }, [state.success, router]);
+
+  const recalcDuration = (nextSetup: string, nextPer1000: string) => {
+    setDurationMinutes(
+      String(
+        estimateStageDuration(digitsToNumber(nextSetup), digitsToNumber(nextPer1000), jobQuantity),
+      ),
+    );
+  };
 
   return (
     <form action={formAction} className="form stage-form">
@@ -62,13 +93,13 @@ export function StageForm({ mode, jobId, stageId = "", stations, users, defaults
             name="name"
             required
             maxLength={120}
-            defaultValue={initial.name}
+            defaultValue={defaults?.name ?? ""}
             placeholder="مثلاً چاپ، سلفون، برش"
           />
         </label>
         <label className="field">
           <span>ایستگاه</span>
-          <select className="input" name="stationId" defaultValue={initial.stationId} required>
+          <select className="input" name="stationId" defaultValue={defaults?.stationId ?? ""} required>
             <option value="" disabled>
               انتخاب ایستگاه
             </option>
@@ -85,7 +116,7 @@ export function StageForm({ mode, jobId, stageId = "", stations, users, defaults
       <div className="form-row">
         <label className="field">
           <span>مسئول مرحله (اختیاری)</span>
-          <select className="input" name="assigneeId" defaultValue={initial.assigneeId}>
+          <select className="input" name="assigneeId" defaultValue={defaults?.assigneeId ?? ""}>
             <option value="">بدون مسئول</option>
             {users.map((user) => (
               <option key={user.id} value={user.id}>
@@ -94,6 +125,37 @@ export function StageForm({ mode, jobId, stageId = "", stations, users, defaults
             ))}
           </select>
         </label>
+      </div>
+
+      <div className="form-row">
+        <label className="field">
+          <span>زمان آماده‌سازی (دقیقه)</span>
+          <input
+            className="input"
+            type="text"
+            inputMode="numeric"
+            name="setupMinutes"
+            value={setupMinutes}
+            onChange={(event) => {
+              setSetupMinutes(event.target.value);
+              recalcDuration(event.target.value, minutesPer1000);
+            }}
+          />
+        </label>
+        <label className="field">
+          <span>مدت هر ۱۰۰۰ واحد (دقیقه)</span>
+          <input
+            className="input"
+            type="text"
+            inputMode="numeric"
+            name="minutesPer1000"
+            value={minutesPer1000}
+            onChange={(event) => {
+              setMinutesPer1000(event.target.value);
+              recalcDuration(setupMinutes, event.target.value);
+            }}
+          />
+        </label>
         <label className="field">
           <span>مدت تخمینی (دقیقه)</span>
           <input
@@ -101,11 +163,16 @@ export function StageForm({ mode, jobId, stageId = "", stations, users, defaults
             type="text"
             inputMode="numeric"
             name="durationMinutes"
-            defaultValue={initial.durationMinutes}
+            value={durationMinutes}
             required
+            onChange={(event) => setDurationMinutes(event.target.value)}
           />
         </label>
       </div>
+      <p className="muted small">
+        تعداد کار: {toPersianDigits(jobQuantity)}. مدت پیشنهادی از روی زمان آماده‌سازی و مدت هر ۱۰۰۰
+        واحد حساب می‌شود؛ می‌توانید آن را دستی عوض کنید.
+      </p>
 
       <div className="form-row">
         <label className="field">
@@ -114,7 +181,7 @@ export function StageForm({ mode, jobId, stageId = "", stations, users, defaults
             className="input"
             type="datetime-local"
             name="plannedStart"
-            defaultValue={initial.plannedStart}
+            defaultValue={defaults?.plannedStart ?? ""}
           />
         </label>
         <label className="field">
@@ -123,7 +190,7 @@ export function StageForm({ mode, jobId, stageId = "", stations, users, defaults
             className="input"
             type="datetime-local"
             name="plannedEnd"
-            defaultValue={initial.plannedEnd}
+            defaultValue={defaults?.plannedEnd ?? ""}
           />
         </label>
       </div>
@@ -131,9 +198,87 @@ export function StageForm({ mode, jobId, stageId = "", stations, users, defaults
         زمان‌ها به وقت تهران است. اگر پایان را خالی بگذارید، از روی مدت تخمینی حساب می‌شود.
       </p>
 
+      <div className="form-row">
+        <label className="field">
+          <span>کاغذ (اختیاری)</span>
+          <input
+            className="input"
+            type="text"
+            name="paper"
+            maxLength={200}
+            defaultValue={defaults?.paper ?? ""}
+            placeholder="مثلاً گلاسه ۳۰۰ گرم"
+          />
+        </label>
+        <label className="field">
+          <span>کد مرکب (اختیاری)</span>
+          <input
+            className="input"
+            type="text"
+            name="inkCode"
+            maxLength={100}
+            defaultValue={defaults?.inkCode ?? ""}
+            placeholder="مثلاً CMYK"
+          />
+        </label>
+      </div>
+
+      {mode === "edit" && (
+        <>
+          <div className="form-row">
+            <label className="field">
+              <span>شروع واقعی (اختیاری)</span>
+              <input
+                className="input"
+                type="datetime-local"
+                name="actualStart"
+                defaultValue={defaults?.actualStart ?? ""}
+              />
+            </label>
+            <label className="field">
+              <span>پایان واقعی (اختیاری)</span>
+              <input
+                className="input"
+                type="datetime-local"
+                name="actualEnd"
+                defaultValue={defaults?.actualEnd ?? ""}
+              />
+            </label>
+          </div>
+          <div className="form-row">
+            <label className="field">
+              <span>تعداد چاپ (اختیاری)</span>
+              <input
+                className="input"
+                type="text"
+                inputMode="decimal"
+                name="printedQuantity"
+                defaultValue={defaults?.printedQuantity ?? ""}
+              />
+            </label>
+            <label className="field">
+              <span>تعداد ضایعات (اختیاری)</span>
+              <input
+                className="input"
+                type="text"
+                inputMode="decimal"
+                name="wasteQuantity"
+                defaultValue={defaults?.wasteQuantity ?? ""}
+              />
+            </label>
+          </div>
+        </>
+      )}
+
       <label className="field">
         <span>یادداشت (اختیاری)</span>
-        <input className="input" type="text" name="note" maxLength={500} defaultValue={initial.note} />
+        <input
+          className="input"
+          type="text"
+          name="note"
+          maxLength={500}
+          defaultValue={defaults?.note ?? ""}
+        />
       </label>
 
       {state.error && (

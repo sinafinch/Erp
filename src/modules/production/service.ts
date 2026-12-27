@@ -46,12 +46,15 @@ import {
 } from "./schema";
 import {
   canChangeStageStatus,
+  estimateStageDuration,
   isStageStatus,
   stageStatusLabel,
   type StageStatus,
   type StationKind,
 } from "./status";
 import {
+  parseOptionalActualTime,
+  parseOptionalQuantity,
   validateStageInput,
   validateStageNote,
   validateStationInput,
@@ -80,13 +83,15 @@ export type TemplateStageItem = {
   stationId: string;
   stationName: string;
   stationKind: StationKind;
-  durationMinutes: number;
+  setupMinutes: number;
+  minutesPer1000: number;
 };
 
 export type TemplateItem = {
   id: string;
   name: string;
   description: string | null;
+  /** Estimated minutes of the whole route for 1000 units (sum of setup + per-1000 minutes). */
   totalMinutes: number;
   stages: TemplateStageItem[];
   updatedAt: Date;
@@ -111,11 +116,19 @@ export type StageItem = {
   stationKind: StationKind;
   assigneeId: string | null;
   assigneeName: string | null;
+  setupMinutes: number;
+  minutesPer1000: number;
   durationMinutes: number;
+  printedQuantity: number | null;
+  wasteQuantity: number | null;
+  paper: string | null;
+  inkCode: string | null;
   plannedStart: Date | null;
   plannedEnd: Date | null;
   actualStart: Date | null;
   actualEnd: Date | null;
+  /** Real work minutes (actualEnd − actualStart), when both are recorded. */
+  actualMinutes: number | null;
   status: StageStatus;
   note: string | null;
   isOverdue: boolean;
@@ -139,6 +152,7 @@ export type JobProductionDetail = {
   customerName: string;
   deliveryDate: string;
   jobDescription: string;
+  jobQuantity: number;
   jobStatus: JobStatus;
   isClosed: boolean;
   stages: StageItem[];
@@ -241,6 +255,7 @@ type JobContext = {
   customerName: string;
   deliveryDate: string;
   jobDescription: string;
+  jobQuantity: number;
   jobStatus: JobStatus;
   orderStatus: OrderStatus;
   cancelledManually: boolean;
@@ -255,6 +270,7 @@ async function loadJobContext(db: Db, jobId: string): Promise<JobContext> {
       customerName: customers.name,
       deliveryDate: orders.deliveryDate,
       jobDescription: jobs.description,
+      jobQuantity: jobs.quantity,
       jobStatus: jobs.status,
       orderStatus: orders.status,
       cancelledManually: orders.cancelledManually,
@@ -303,6 +319,7 @@ async function loadStageContext(db: Db, stageId: string) {
       customerName: customers.name,
       deliveryDate: orders.deliveryDate,
       jobDescription: jobs.description,
+      jobQuantity: jobs.quantity,
       jobStatus: jobs.status,
       orderStatus: orders.status,
       cancelledManually: orders.cancelledManually,
@@ -324,6 +341,7 @@ async function loadStageContext(db: Db, stageId: string) {
     customerName: row.customerName,
     deliveryDate: row.deliveryDate,
     jobDescription: row.jobDescription,
+    jobQuantity: row.jobQuantity,
     jobStatus: row.jobStatus as JobStatus,
     orderStatus: row.orderStatus as OrderStatus,
     cancelledManually: row.cancelledManually,
@@ -413,6 +431,13 @@ async function findStageConflicts(
     if (list.length > 0) result.set(candidate.key, list);
   }
   return result;
+}
+
+/** Real work minutes of a stage, when both the real start and the real end are recorded. */
+function actualMinutesBetween(start: Date | null, end: Date | null): number | null {
+  if (!start || !end) return null;
+  const minutes = Math.round((end.getTime() - start.getTime()) / 60_000);
+  return minutes >= 0 ? minutes : null;
 }
 
 /** «۲ مرحله» for messages. */
@@ -584,7 +609,8 @@ async function loadTemplateStages(db: Db, templateIds: string[]): Promise<Map<st
       stationId: row.stage.stationId,
       stationName: row.stationName,
       stationKind: row.stationKind as StationKind,
-      durationMinutes: row.stage.durationMinutes,
+      setupMinutes: row.stage.setupMinutes,
+      minutesPer1000: row.stage.minutesPer1000,
     });
     map.set(row.stage.templateId, list);
   }
@@ -600,7 +626,10 @@ export async function listTemplates(db: Db): Promise<TemplateItem[]> {
       id: row.id,
       name: row.name,
       description: row.description,
-      totalMinutes: stages.reduce((sum, stage) => sum + stage.durationMinutes, 0),
+      totalMinutes: stages.reduce(
+        (sum, stage) => sum + estimateStageDuration(stage.setupMinutes, stage.minutesPer1000, 1000),
+        0,
+      ),
       stages,
       updatedAt: row.updatedAt,
     };
@@ -619,7 +648,10 @@ export async function getTemplate(db: Db, templateId: string): Promise<TemplateI
     id: row.id,
     name: row.name,
     description: row.description,
-    totalMinutes: stages.reduce((sum, stage) => sum + stage.durationMinutes, 0),
+    totalMinutes: stages.reduce(
+      (sum, stage) => sum + estimateStageDuration(stage.setupMinutes, stage.minutesPer1000, 1000),
+      0,
+    ),
     stages,
     updatedAt: row.updatedAt,
   };
@@ -669,7 +701,8 @@ export async function createTemplate(
         position: index + 1,
         name: stage.name,
         stationId: stage.stationId,
-        durationMinutes: stage.durationMinutes,
+        setupMinutes: stage.setupMinutes,
+        minutesPer1000: stage.minutesPer1000,
       })),
     );
     return row.id;
@@ -709,7 +742,8 @@ export async function updateTemplate(
         position: index + 1,
         name: stage.name,
         stationId: stage.stationId,
-        durationMinutes: stage.durationMinutes,
+        setupMinutes: stage.setupMinutes,
+        minutesPer1000: stage.minutesPer1000,
       })),
     );
   });
@@ -801,11 +835,18 @@ export async function getJobProduction(
       stationKind: row.stationKind as StationKind,
       assigneeId: stage.assigneeId,
       assigneeName: row.assigneeName,
+      setupMinutes: stage.setupMinutes,
+      minutesPer1000: stage.minutesPer1000,
       durationMinutes: stage.durationMinutes,
+      printedQuantity: stage.printedQuantity,
+      wasteQuantity: stage.wasteQuantity,
+      paper: stage.paper,
+      inkCode: stage.inkCode,
       plannedStart: stage.plannedStart,
       plannedEnd: stage.plannedEnd,
       actualStart: stage.actualStart,
       actualEnd: stage.actualEnd,
+      actualMinutes: actualMinutesBetween(stage.actualStart, stage.actualEnd),
       status: stage.status as StageStatus,
       note: stage.note,
       isOverdue: isStageOverdue(stage, now),
@@ -835,6 +876,7 @@ export async function getJobProduction(
     customerName: ctx.customerName,
     deliveryDate: ctx.deliveryDate,
     jobDescription: ctx.jobDescription,
+    jobQuantity: ctx.jobQuantity,
     jobStatus: ctx.jobStatus,
     isClosed: isContextClosed(ctx),
     stages,
@@ -881,6 +923,12 @@ export async function applyTemplateToJob(
     }
     for (let index = 0; index < template.stages.length; index += 1) {
       const stage = template.stages[index];
+      // Estimated duration from the job quantity (تیراژ): setup + minutes per 1000 units.
+      const durationMinutes = estimateStageDuration(
+        stage.setupMinutes,
+        stage.minutesPer1000,
+        ctx.jobQuantity,
+      );
       const [inserted] = await tx
         .insert(jobStages)
         .values({
@@ -888,7 +936,9 @@ export async function applyTemplateToJob(
           position: index + 1,
           name: stage.name,
           stationId: stage.stationId,
-          durationMinutes: stage.durationMinutes,
+          setupMinutes: stage.setupMinutes,
+          minutesPer1000: stage.minutesPer1000,
+          durationMinutes,
           status: "pending",
           createdBy: actor.id,
           updatedBy: actor.id,
@@ -898,7 +948,7 @@ export async function applyTemplateToJob(
         stageId: inserted.id,
         jobId,
         toStatus: "pending",
-        summary: `مرحله از الگوی «${template.name}» ساخته شد`,
+        summary: `مرحله از الگوی «${template.name}» ساخته شد؛ مدت تخمینی از روی تیراژ ${toPersianDigits(ctx.jobQuantity)}: ${toPersianDigits(durationMinutes)} دقیقه`,
         changedBy: actor.id,
         changedByName: actor.fullName,
       });
@@ -943,7 +993,15 @@ export async function addStage(
         name: data.name,
         stationId: data.stationId,
         assigneeId: data.assigneeId,
+        setupMinutes: data.setupMinutes,
+        minutesPer1000: data.minutesPer1000,
         durationMinutes: data.durationMinutes,
+        printedQuantity: data.printedQuantity,
+        wasteQuantity: data.wasteQuantity,
+        paper: data.paper,
+        inkCode: data.inkCode,
+        actualStart: data.actualStart,
+        actualEnd: data.actualEnd,
         plannedStart: data.plannedStart,
         plannedEnd: data.plannedEnd,
         note: data.note,
@@ -995,7 +1053,15 @@ export async function updateStage(
         name: data.name,
         stationId: data.stationId,
         assigneeId: data.assigneeId,
+        setupMinutes: data.setupMinutes,
+        minutesPer1000: data.minutesPer1000,
         durationMinutes: data.durationMinutes,
+        printedQuantity: data.printedQuantity,
+        wasteQuantity: data.wasteQuantity,
+        paper: data.paper,
+        inkCode: data.inkCode,
+        actualStart: data.actualStart,
+        actualEnd: data.actualEnd,
         plannedStart: data.plannedStart,
         plannedEnd: data.plannedEnd,
         note: data.note,
@@ -1102,11 +1168,27 @@ export type StageStatusChangeResult = {
  * Starting fills actualStart, finishing fills actualEnd and suggests the start
  * of the next stage (its planned start becomes the real end of this stage).
  */
+export type StageWorkLogRaw = {
+  printedQuantity?: string;
+  wasteQuantity?: string;
+  actualStart?: string;
+  actualEnd?: string;
+};
+
+/**
+ * Changes the status of one stage and records the work log of the station.
+ * - production.manage: any stage;
+ * - production.update_own_stage: only stages where the user is the assignee.
+ * Starting fills actualStart, finishing fills actualEnd and suggests the start
+ * of the next stage (its planned start becomes the real end of this stage).
+ * The station can give its own real start and end (Tehran local), the printed
+ * quantity and the waste quantity. With the same status only the work log is saved.
+ */
 export async function changeStageStatus(
   db: Db,
   actor: ProductionActor,
   stageId: string,
-  raw: { status: string; note: string },
+  raw: { status: string; note: string } & StageWorkLogRaw,
 ): Promise<StageStatusChangeResult> {
   const canManage = hasPermission(actor.permissions, "production.manage");
   const canOwn = hasPermission(actor.permissions, "production.update_own_stage");
@@ -1122,8 +1204,8 @@ export async function changeStageStatus(
   const status = (raw.status ?? "").trim();
   if (!isStageStatus(status)) throw new AppError("وضعیت انتخاب‌شده معتبر نیست.");
   const from = ctx.stage.status as StageStatus;
-  if (from === status) throw new AppError("وضعیت مرحله عوض نشده است.");
-  if (!canChangeStageStatus(from, status)) {
+  const sameStatus = from === status;
+  if (!sameStatus && !canChangeStageStatus(from, status)) {
     throw new AppError(
       `تغییر وضعیت مرحله از «${stageStatusLabel(from)}» به «${stageStatusLabel(status)}» مجاز نیست.`,
     );
@@ -1131,20 +1213,91 @@ export async function changeStageStatus(
   const note = validateStageNote(raw.note ?? "");
   const now = new Date();
 
+  const hasPrinted = raw.printedQuantity !== undefined;
+  const hasWaste = raw.wasteQuantity !== undefined;
+  const printed = hasPrinted ? parseOptionalQuantity(raw.printedQuantity, "تعداد چاپ") : undefined;
+  const waste = hasWaste ? parseOptionalQuantity(raw.wasteQuantity, "تعداد ضایعات") : undefined;
+  const providedStart =
+    raw.actualStart !== undefined ? parseOptionalActualTime(raw.actualStart, "زمان شروع واقعی") : undefined;
+  const providedEnd =
+    raw.actualEnd !== undefined ? parseOptionalActualTime(raw.actualEnd, "زمان پایان واقعی") : undefined;
+
   const updates: Partial<StageRow> = {
-    status,
     updatedBy: actor.id,
     updatedAt: now,
   };
-  if (note) updates.note = note;
 
-  if (status === "in_progress") {
-    updates.actualStart = ctx.stage.actualStart ?? now;
-    if (from === "done") updates.actualEnd = null;
-  } else if (status === "done") {
-    updates.actualStart = ctx.stage.actualStart ?? now;
-    updates.actualEnd = now;
+  if (!sameStatus) updates.status = status;
+  if (note) updates.note = note;
+  if (hasPrinted) updates.printedQuantity = printed ?? null;
+  if (hasWaste) updates.wasteQuantity = waste ?? null;
+
+  if (!sameStatus) {
+    if (status === "in_progress") {
+      updates.actualStart = providedStart ?? ctx.stage.actualStart ?? now;
+      if (from === "done") updates.actualEnd = null;
+    } else if (status === "done") {
+      updates.actualStart = providedStart ?? ctx.stage.actualStart ?? now;
+      updates.actualEnd = providedEnd ?? now;
+    }
+  } else {
+    if (providedStart) updates.actualStart = providedStart;
+    if (providedEnd) {
+      if (status !== "done") {
+        throw new AppError("زمان پایان واقعی را فقط وقتی وضعیت مرحله «تمام‌شده» است وارد کنید.");
+      }
+      updates.actualEnd = providedEnd;
+    }
   }
+
+  const finalStart = updates.actualStart !== undefined ? updates.actualStart : ctx.stage.actualStart;
+  const finalEnd = updates.actualEnd !== undefined ? updates.actualEnd : ctx.stage.actualEnd;
+  if (finalStart && finalEnd && finalEnd.getTime() <= finalStart.getTime()) {
+    throw new AppError("زمان پایان واقعی باید بعد از زمان شروع واقعی باشد.");
+  }
+
+  // Drop values that did not change and remember what really changed.
+  const changedFields: string[] = [];
+  if (updates.printedQuantity !== undefined) {
+    if (updates.printedQuantity === ctx.stage.printedQuantity) delete updates.printedQuantity;
+    else changedFields.push("تعداد چاپ");
+  }
+  if (updates.wasteQuantity !== undefined) {
+    if (updates.wasteQuantity === ctx.stage.wasteQuantity) delete updates.wasteQuantity;
+    else changedFields.push("تعداد ضایعات");
+  }
+  if (updates.actualStart !== undefined) {
+    if (updates.actualStart?.getTime() === ctx.stage.actualStart?.getTime()) delete updates.actualStart;
+    else changedFields.push("شروع واقعی");
+  }
+  if (updates.actualEnd !== undefined) {
+    if (updates.actualEnd?.getTime() === ctx.stage.actualEnd?.getTime()) delete updates.actualEnd;
+    else changedFields.push("پایان واقعی");
+  }
+  if (updates.note !== undefined) {
+    if (updates.note === ctx.stage.note) delete updates.note;
+    else changedFields.push("یادداشت");
+  }
+
+  if (sameStatus && changedFields.length === 0) {
+    throw new AppError("وضعیت مرحله عوض نشده است.");
+  }
+
+  const workParts: string[] = [];
+  if (updates.printedQuantity !== undefined && updates.printedQuantity !== null) {
+    workParts.push(`تعداد چاپ: ${toPersianDigits(updates.printedQuantity)}`);
+  }
+  if (updates.wasteQuantity !== undefined && updates.wasteQuantity !== null) {
+    workParts.push(`تعداد ضایعات: ${toPersianDigits(updates.wasteQuantity)}`);
+  }
+  if (updates.actualStart) workParts.push(`شروع واقعی: ${formatTehranTime(updates.actualStart)}`);
+  if (updates.actualEnd) workParts.push(`پایان واقعی: ${formatTehranTime(updates.actualEnd)}`);
+
+  const summary = sameStatus
+    ? `اطلاعات کار ثبت شد: ${changedFields.join("، ")}${note ? ` — ${note}` : ""}`
+    : `تغییر وضعیت به «${stageStatusLabel(status)}»${note ? ` — ${note}` : ""}${
+        sameStatus || workParts.length === 0 ? "" : ` (${workParts.join("، ")})`
+      }`;
 
   let nextSuggestion: StageStatusChangeResult["nextSuggestion"] = null;
 
@@ -1155,7 +1308,7 @@ export async function changeStageStatus(
       jobId: ctx.jobId,
       fromStatus: from,
       toStatus: status,
-      summary: `تغییر وضعیت به «${stageStatusLabel(status)}»${note ? ` — ${note}` : ""}`,
+      summary,
       changedBy: actor.id,
       changedByName: actor.fullName,
     });
@@ -1168,7 +1321,8 @@ export async function changeStageStatus(
         .orderBy(asc(jobStages.position));
       const next = rest.find((stage) => stage.position > ctx.stage.position && stage.status !== "done");
       if (next) {
-        const suggestion = nextStageSuggestion({ durationMinutes: next.durationMinutes }, now);
+        const finishedEnd = updates.actualEnd ?? ctx.stage.actualEnd ?? now;
+        const suggestion = nextStageSuggestion({ durationMinutes: next.durationMinutes }, finishedEnd);
         await tx
           .update(jobStages)
           .set({
@@ -1320,9 +1474,17 @@ export type StageEditData = {
     name: string;
     stationId: string;
     assigneeId: string | null;
+    setupMinutes: number;
+    minutesPer1000: number;
     durationMinutes: number;
     plannedStart: Date | null;
     plannedEnd: Date | null;
+    actualStart: Date | null;
+    actualEnd: Date | null;
+    printedQuantity: number | null;
+    wasteQuantity: number | null;
+    paper: string | null;
+    inkCode: string | null;
     status: StageStatus;
     note: string | null;
   };
@@ -1330,6 +1492,7 @@ export type StageEditData = {
   orderId: string;
   orderNumber: string;
   jobDescription: string;
+  jobQuantity: number;
   isClosed: boolean;
 };
 
@@ -1344,9 +1507,17 @@ export async function getStageForEdit(db: Db, stageId: string): Promise<StageEdi
         name: ctx.stage.name,
         stationId: ctx.stage.stationId,
         assigneeId: ctx.stage.assigneeId,
+        setupMinutes: ctx.stage.setupMinutes,
+        minutesPer1000: ctx.stage.minutesPer1000,
         durationMinutes: ctx.stage.durationMinutes,
         plannedStart: ctx.stage.plannedStart,
         plannedEnd: ctx.stage.plannedEnd,
+        actualStart: ctx.stage.actualStart,
+        actualEnd: ctx.stage.actualEnd,
+        printedQuantity: ctx.stage.printedQuantity,
+        wasteQuantity: ctx.stage.wasteQuantity,
+        paper: ctx.stage.paper,
+        inkCode: ctx.stage.inkCode,
         status: ctx.stage.status as StageStatus,
         note: ctx.stage.note,
       },
@@ -1354,6 +1525,7 @@ export async function getStageForEdit(db: Db, stageId: string): Promise<StageEdi
       orderId: ctx.orderId,
       orderNumber: ctx.orderNumber,
       jobDescription: ctx.jobDescription,
+      jobQuantity: ctx.jobQuantity,
       isClosed: isContextClosed(ctx),
     };
   } catch {

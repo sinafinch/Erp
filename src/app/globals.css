@@ -1910,6 +1910,27 @@ p {
   font-size: 12px;
 }
 
+.stage-worklog summary {
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.stage-worklog-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.stage-worklog-grid .field span {
+  font-size: 12px;
+}
+
+.stage-worklog-grid .input {
+  width: 100%;
+  min-width: 175px;
+}
+
 .stage-ops {
   display: flex;
   flex-direction: column;
