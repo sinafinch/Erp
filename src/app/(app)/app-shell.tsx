@@ -54,6 +54,9 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
   ) {
     items.push({ href: "/attendance", label: "حضور و شیفت" });
   }
+  if (hasPermission(user.permissions, "reports.view")) {
+    items.push({ href: "/reports", label: "گزارش‌ها" });
+  }
   if (hasPermission(user.permissions, "users.view")) {
     items.push({ href: "/users", label: "کاربران" });
   }

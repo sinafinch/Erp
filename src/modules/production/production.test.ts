@@ -1,4 +1,5 @@
 import path from "node:path";
+import { gt } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDb, type Db, type DbHandle } from "@/db/client";
 import { seed } from "@/db/seed";
@@ -25,6 +26,7 @@ import {
   toTehranDate,
   weekdayLabel,
 } from "./schedule";
+import { jobStages } from "./schema";
 import * as svc from "./service";
 import type { ProductionActor } from "./service";
 import {
@@ -969,6 +971,15 @@ describe("daily schedule, weekly view, my stages and dashboard stats", () => {
   let jobHStage2 = "";
 
   it("prepares stages on 2026-12-29, 30 and 31", async () => {
+    // earlier tests schedule some stages from the real clock ("now"); move those
+    // stages to a fixed day so the daily and weekly views stay deterministic.
+    await db
+      .update(jobStages)
+      .set({
+        plannedStart: new Date("2026-12-24T08:00:00Z"),
+        plannedEnd: new Date("2026-12-24T08:30:00Z"),
+      })
+      .where(gt(jobStages.plannedStart, new Date("2026-12-26T12:00:00Z")));
     const f = await createJob("سربرگ رنگی");
     jobF = f.jobId;
     jobFOrder = f.orderId;

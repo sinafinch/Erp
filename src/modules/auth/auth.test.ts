@@ -204,6 +204,7 @@ describe("users", () => {
       "payments.receive",
       "employees.view",
       "attendance.record",
+      "reports.view",
     ]);
   });
 

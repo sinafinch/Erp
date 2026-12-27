@@ -32,6 +32,7 @@ export const PERMISSIONS = [
   { key: "employees.view", label: "دیدن کارمندان، شیفت‌ها، حضور و مرخصی‌ها" },
   { key: "employees.manage", label: "مدیریت کارمندان، الگوهای شیفت، برنامه هفته و تأیید مرخصی" },
   { key: "attendance.record", label: "ثبت و اصلاح حضور و ثبت درخواست مرخصی" },
+  { key: "reports.view", label: "دیدن مرکز گزارش‌ها و گزارش‌های مدیریتی" },
 ] as const;
 
 export type PermissionKey = (typeof PERMISSIONS)[number]["key"];
@@ -103,6 +104,7 @@ export const DEFAULT_ROLES = [
       "employees.view",
       "employees.manage",
       "attendance.record",
+      "reports.view",
     ] as PermissionKey[],
   },
   {
@@ -128,6 +130,7 @@ export const DEFAULT_ROLES = [
       "payments.receive",
       "employees.view",
       "attendance.record",
+      "reports.view",
     ] as PermissionKey[],
   },
 ] as const;
