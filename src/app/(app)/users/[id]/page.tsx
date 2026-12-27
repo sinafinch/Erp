@@ -7,6 +7,7 @@ import { UserEditForm } from "@/modules/auth/components/user-edit-form";
 import { requirePermission } from "@/modules/auth/guard";
 import { hasPermission } from "@/modules/auth/permissions";
 import { getUser, listRoles } from "@/modules/auth/service";
+import { getEmployeeByUserId } from "@/modules/employees/service";
 
 export const metadata: Metadata = { title: "ویرایش کاربر" };
 
@@ -23,6 +24,9 @@ export default async function UserDetailPage({
   if (!user) notFound();
 
   const canManage = hasPermission(actor.permissions, "users.manage");
+  const employee = hasPermission(actor.permissions, "employees.view")
+    ? await getEmployeeByUserId(db, id)
+    : null;
 
   return (
     <div className="stack-lg narrow">
@@ -33,9 +37,16 @@ export default async function UserDetailPage({
             عضو از {formatDateTime(user.createdAt)} · آخرین ورود: {formatDateTime(user.lastLoginAt)}
           </p>
         </div>
-        <Link className="btn btn-secondary" href="/users">
-          بازگشت به کاربران
-        </Link>
+        <div className="quick-links">
+          {employee && (
+            <Link className="btn btn-secondary" href={`/employees/${employee.id}`}>
+              پرونده کارمند ({employee.code})
+            </Link>
+          )}
+          <Link className="btn btn-secondary" href="/users">
+            بازگشت به کاربران
+          </Link>
+        </div>
       </header>
 
       <section className="card">

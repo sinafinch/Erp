@@ -29,6 +29,9 @@ export const PERMISSIONS = [
   { key: "invoicing.view", label: "دیدن صورت‌حساب‌ها، پرداخت‌ها و مانده مشتریان" },
   { key: "invoicing.manage", label: "ساختن، صدور و لغو صورت‌حساب" },
   { key: "payments.receive", label: "ثبت و برگشت پرداخت" },
+  { key: "employees.view", label: "دیدن کارمندان، شیفت‌ها، حضور و مرخصی‌ها" },
+  { key: "employees.manage", label: "مدیریت کارمندان، الگوهای شیفت، برنامه هفته و تأیید مرخصی" },
+  { key: "attendance.record", label: "ثبت و اصلاح حضور و ثبت درخواست مرخصی" },
 ] as const;
 
 export type PermissionKey = (typeof PERMISSIONS)[number]["key"];
@@ -97,6 +100,9 @@ export const DEFAULT_ROLES = [
       "invoicing.view",
       "invoicing.manage",
       "payments.receive",
+      "employees.view",
+      "employees.manage",
+      "attendance.record",
     ] as PermissionKey[],
   },
   {
@@ -120,6 +126,8 @@ export const DEFAULT_ROLES = [
       "purchasing.receive",
       "invoicing.view",
       "payments.receive",
+      "employees.view",
+      "attendance.record",
     ] as PermissionKey[],
   },
 ] as const;

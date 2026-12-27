@@ -10,3 +10,4 @@ export * from "../modules/production/schema";
 export * from "../modules/inventory/schema";
 export * from "../modules/purchasing/schema";
 export * from "../modules/invoicing/schema";
+export * from "../modules/employees/schema";

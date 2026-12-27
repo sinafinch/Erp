@@ -45,6 +45,15 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
     items.push({ href: "/invoicing", label: "صورت‌حساب‌ها" });
     items.push({ href: "/payments", label: "پرداخت‌ها" });
   }
+  if (hasPermission(user.permissions, "employees.view")) {
+    items.push({ href: "/employees", label: "کارمندان" });
+  }
+  if (
+    hasPermission(user.permissions, "employees.view") ||
+    hasPermission(user.permissions, "attendance.record")
+  ) {
+    items.push({ href: "/attendance", label: "حضور و شیفت" });
+  }
   if (hasPermission(user.permissions, "users.view")) {
     items.push({ href: "/users", label: "کاربران" });
   }

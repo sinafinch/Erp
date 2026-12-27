@@ -202,6 +202,8 @@ describe("users", () => {
       "purchasing.receive",
       "invoicing.view",
       "payments.receive",
+      "employees.view",
+      "attendance.record",
     ]);
   });
 

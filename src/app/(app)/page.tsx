@@ -13,6 +13,12 @@ import { getOrderStats, type OrderStats } from "@/modules/orders/service";
 import { getInventoryStats, type InventoryStats } from "@/modules/inventory/service";
 import { getProductionStats, type ProductionStats } from "@/modules/production/service";
 import { getPurchaseStats, type PurchaseStats } from "@/modules/purchasing/service";
+import {
+  getAttendanceTodayStats,
+  getEmployeeStats,
+  type AttendanceTodayStats,
+  type EmployeeStats,
+} from "@/modules/employees/service";
 import { getInvoicingStats, type InvoicingStats } from "@/modules/invoicing/service";
 import { getQuoteStats, type QuoteStats } from "@/modules/quotes/service";
 import { currencyLabel, getCurrency } from "@/modules/settings/service";
@@ -31,7 +37,7 @@ const MODULES = [
   { title: "انبار", ready: true },
   { title: "خرید و تأمین‌کنندگان", ready: true },
   { title: "صورت‌حساب، پرداخت و حسابداری", ready: true },
-  { title: "کارمندان و شیفت‌ها", ready: false },
+  { title: "کارمندان و شیفت‌ها و حضور", ready: true },
   { title: "گزارش‌ها و داشبورد", ready: false },
 ];
 
@@ -55,6 +61,7 @@ export default async function DashboardPage({
   const canSeeInventory = hasPermission(user.permissions, "inventory.view");
   const canSeePurchasing = hasPermission(user.permissions, "purchasing.view");
   const canSeeInvoicing = hasPermission(user.permissions, "invoicing.view");
+  const canSeeEmployees = hasPermission(user.permissions, "employees.view");
 
   const db = await getDb();
 
@@ -106,6 +113,15 @@ export default async function DashboardPage({
   let invoicingStats: InvoicingStats | null = null;
   if (canSeeInvoicing) {
     invoicingStats = await getInvoicingStats(db);
+  }
+
+  let attendanceStats: AttendanceTodayStats | null = null;
+  let employeeStats: EmployeeStats | null = null;
+  if (canSeeEmployees) {
+    [attendanceStats, employeeStats] = await Promise.all([
+      getAttendanceTodayStats(db),
+      getEmployeeStats(db),
+    ]);
   }
 
   let activeUsers = 0;
@@ -333,6 +349,42 @@ export default async function DashboardPage({
         </section>
       )}
 
+      {attendanceStats && employeeStats && (
+        <section className="stack">
+          <h2 className="section-title">کارمندان و حضور</h2>
+          <div className="stats">
+            <div className="card stat">
+              <span className="stat-label">حضور امروز</span>
+              <strong className="stat-value stat-ok">
+                {toPersianDigits(attendanceStats.presentCount)} حاضر
+              </strong>
+              <span className="muted small">
+                {toPersianDigits(attendanceStats.absentCount)} غایب ·{" "}
+                {toPersianDigits(attendanceStats.leaveCount)} مرخصی ·{" "}
+                {toPersianDigits(attendanceStats.offCount)} تعطیل
+              </span>
+            </div>
+            <div className="card stat">
+              <span className="stat-label">مرخصی‌های در انتظار</span>
+              <strong
+                className={
+                  attendanceStats.pendingLeaves > 0 ? "stat-value stat-danger" : "stat-value"
+                }
+              >
+                {toPersianDigits(attendanceStats.pendingLeaves)}
+              </strong>
+            </div>
+            <div className="card stat">
+              <span className="stat-label">کارمندان فعال</span>
+              <strong className="stat-value">
+                {toPersianDigits(employeeStats.active)}{" "}
+                <span className="stat-unit">از {toPersianDigits(employeeStats.total)} نفر</span>
+              </strong>
+            </div>
+          </div>
+        </section>
+      )}
+
       {canSeeUsers && (
         <section className="stats">
           <div className="card stat">
@@ -422,6 +474,16 @@ export default async function DashboardPage({
         {canSeeInvoicing && (
           <Link className="btn btn-secondary" href="/payments">
             پرداخت‌ها
+          </Link>
+        )}
+        {canSeeEmployees && (
+          <Link className="btn btn-secondary" href="/employees">
+            کارمندان
+          </Link>
+        )}
+        {canSeeEmployees && (
+          <Link className="btn btn-secondary" href="/attendance">
+            حضور امروز
           </Link>
         )}
         {canSeeUsers && (

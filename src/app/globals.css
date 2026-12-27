@@ -2199,3 +2199,84 @@ tr.low-row {
     font-size: 11px;
   }
 }
+
+/* ---------- employees, shifts and attendance ---------- */
+
+.stat-ok {
+  color: #15803d;
+}
+
+.employee-top {
+  display: flex;
+  gap: 18px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.employee-photo {
+  width: 120px;
+  height: 140px;
+  border-radius: 8px;
+  border: 1px dashed #cbd5e1;
+  background: #f8fafc;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.employee-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.employee-kv {
+  flex: 1;
+  min-width: 260px;
+}
+
+.checkbox-field {
+  flex-direction: row !important;
+  align-items: center;
+  gap: 8px;
+}
+
+.shift-badge {
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.shift-grid th,
+.shift-grid td {
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.shift-grid td.shift-cell {
+  min-width: 118px;
+  padding: 6px;
+}
+
+.shift-grid select {
+  min-width: 104px;
+}
+
+.color-dot {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  margin-inline-end: 6px;
+  vertical-align: middle;
+  border: 1px solid rgba(0, 0, 0, 0.15);
+}
+
+.weekend-row td {
+  background: #f8fafc;
+}
+
+.inactive-row td {
+  opacity: 0.65;
+}
