@@ -107,6 +107,13 @@ export default async function JobProductionPage({ params }: { params: Promise<{ 
             <AutoScheduleButton jobId={detail.jobId} disabled={!hasRemaining} />
           )}
         </div>
+        {!canManage && detail.stages.length > 0 && (
+          <p className="muted small">
+            مسیر و تنظیمات مرحله‌ها (ایستگاه، مسئول، مدت، کاغذ و کد مرکب) را مدیر تعیین می‌کند.
+            هر مرحله را طبق همین ترتیب جلو ببرید؛ مرحله‌ی بعدی وقتی شروع می‌شود که مرحله‌های قبلی
+            تمام شده باشند.
+          </p>
+        )}
 
         {detail.stages.length === 0 ? (
           <div className="stack">
@@ -135,9 +142,13 @@ export default async function JobProductionPage({ params }: { params: Promise<{ 
               </thead>
               <tbody>
                 {detail.stages.map((stage, index) => {
+                  const previousPending = detail.stages
+                    .slice(0, index)
+                    .some((previous) => previous.status !== "done");
+                  const isAssignee = stage.assigneeId === actor.id;
                   const canChangeStatus =
                     !detail.isClosed &&
-                    (canManage || (canOwnStage && stage.assigneeId === actor.id));
+                    (canManage || (canOwnStage && isAssignee && !previousPending));
                   const rows = detail.stages.length;
                   const finished = stage.status === "done";
                   return (
@@ -273,7 +284,11 @@ export default async function JobProductionPage({ params }: { params: Promise<{ 
                             </div>
                           )}
                           {!canChangeStatus && !canManage && !finished && (
-                            <span className="muted small">تغییر با مسئول مرحله است.</span>
+                            <span className="muted small">
+                              {isAssignee && previousPending
+                                ? "در انتظار تمام شدن مرحله‌های قبلی"
+                                : "تغییر با مسئول مرحله است."}
+                            </span>
                           )}
                         </div>
                       </td>

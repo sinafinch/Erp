@@ -348,6 +348,24 @@ async function loadStageContext(db: Db, stageId: string) {
   };
 }
 
+/**
+ * The stage order of the manager-defined route is binding for the station:
+ * a stage cannot start before every earlier stage of the job is done.
+ */
+async function assertStageOrderReady(db: Db, stage: { jobId: string; position: number }): Promise<void> {
+  const earlier = await db
+    .select({ name: jobStages.name, status: jobStages.status })
+    .from(jobStages)
+    .where(and(eq(jobStages.jobId, stage.jobId), lt(jobStages.position, stage.position)))
+    .orderBy(asc(jobStages.position));
+  const blocking = earlier.find((item) => item.status !== "done");
+  if (blocking) {
+    throw new AppError(
+      `طبق مسیر تولید، اول مرحله‌ی «${blocking.name}» باید تمام شود. این مرحله هنوز شروع نمی‌شود.`,
+    );
+  }
+}
+
 type ConflictCandidate = {
   key: string;
   stationId: string;
@@ -1200,6 +1218,7 @@ export async function changeStageStatus(
   if (!canManage && ctx.stage.assigneeId !== actor.id) {
     throw new AppError("شما فقط می‌توانید مرحله‌هایی را که مسئولشان هستید تغییر دهید.");
   }
+  // The manager sets the route; the station follows it in order.
 
   const status = (raw.status ?? "").trim();
   if (!isStageStatus(status)) throw new AppError("وضعیت انتخاب‌شده معتبر نیست.");
@@ -1209,6 +1228,12 @@ export async function changeStageStatus(
     throw new AppError(
       `تغییر وضعیت مرحله از «${stageStatusLabel(from)}» به «${stageStatusLabel(status)}» مجاز نیست.`,
     );
+  }
+  if (!sameStatus && !canManage && status === "in_progress") {
+    await assertStageOrderReady(db, ctx.stage);
+  }
+  if (sameStatus && !canManage && from === "pending") {
+    throw new AppError("این مرحله هنوز شروع نشده است. اول با تغییر وضعیت آن را شروع کنید.");
   }
   const note = validateStageNote(raw.note ?? "");
   const now = new Date();

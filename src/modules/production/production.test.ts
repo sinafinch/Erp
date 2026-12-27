@@ -1159,6 +1159,76 @@ describe("duration from quantity and station work log", () => {
     detail = (await svc.getJobProduction(db, created.jobId))!;
     expect(detail.stages.map((stage) => stage.status)).toEqual(["done", "done"]);
   });
+
+  it("keeps the manager-defined stage order for operators and lets a manager override", async () => {
+    const created = await createJob("ترتیب مراحل کار", operator.id, "1000");
+    const template = (await svc.listTemplates(db)).find((item) => item.name === "چاپ دیجیتال + سلفون + برش")!;
+    await svc.applyTemplateToJob(db, admin, created.jobId, { templateId: template.id });
+    let detail = (await svc.getJobProduction(db, created.jobId))!;
+    const [s1, s2, s3] = detail.stages;
+    // the manager assigns every stage of the route to the operator
+    for (const stage of detail.stages) {
+      await svc.updateStage(db, admin, stage.id, {
+        name: stage.name,
+        stationId: stage.stationId,
+        assigneeId: operator.id,
+        durationMinutes: String(stage.durationMinutes),
+        setupMinutes: String(stage.setupMinutes),
+        minutesPer1000: String(stage.minutesPer1000),
+        plannedStart: "",
+        plannedEnd: "",
+        note: "",
+      });
+    }
+
+    // the operator cannot skip ahead: the later stage waits for the earlier ones
+    await expectAppError(
+      svc.changeStageStatus(db, operator, s2.id, { status: "in_progress", note: "" }),
+      "اول مرحله‌ی «چاپ دیجیتال»",
+    );
+    await expectAppError(
+      svc.changeStageStatus(db, operator, s3.id, { status: "in_progress", note: "" }),
+      "اول مرحله‌ی «چاپ دیجیتال»",
+    );
+    // a pending stage of the operator takes no work log before it starts
+    await expectAppError(
+      svc.changeStageStatus(db, operator, s1.id, {
+        status: "pending",
+        note: "",
+        printedQuantity: "100",
+      }),
+      "هنوز شروع نشده",
+    );
+
+    // stage 1 in progress: stage 2 is still blocked until stage 1 is done
+    await svc.changeStageStatus(db, operator, s1.id, { status: "in_progress", note: "" });
+    await expectAppError(
+      svc.changeStageStatus(db, operator, s2.id, { status: "in_progress", note: "" }),
+      "اول مرحله‌ی «چاپ دیجیتال»",
+    );
+    await svc.changeStageStatus(db, operator, s1.id, { status: "done", note: "" });
+    await svc.changeStageStatus(db, operator, s2.id, { status: "in_progress", note: "" });
+
+    // a manager defines the workflow and can start or move any stage
+    await svc.changeStageStatus(db, admin, s3.id, { status: "in_progress", note: "" });
+
+    // the operator records the work log of the own stage while it is in progress
+    await svc.changeStageStatus(db, operator, s2.id, {
+      status: "in_progress",
+      note: "",
+      printedQuantity: "۹۸۰",
+      wasteQuantity: "20",
+    });
+    detail = (await svc.getJobProduction(db, created.jobId))!;
+    expect(detail.stages.map((stage) => stage.status)).toEqual(["done", "in_progress", "in_progress"]);
+    expect(detail.stages[1]).toMatchObject({ printedQuantity: 980, wasteQuantity: 20 });
+
+    // close the work so no running stage is left for the day-view tests
+    await svc.changeStageStatus(db, admin, s2.id, { status: "done", note: "" });
+    await svc.changeStageStatus(db, admin, s3.id, { status: "done", note: "" });
+    detail = (await svc.getJobProduction(db, created.jobId))!;
+    expect(detail.stages.map((stage) => stage.status)).toEqual(["done", "done", "done"]);
+  });
 });
 
 // ---------- auto-scheduling ----------
