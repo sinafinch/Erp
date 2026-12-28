@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getDb } from "@/db/client";
+import { toPersianDigits } from "@/lib/format";
 import { actorFor } from "../auth/actor";
 import { AppError } from "../auth/errors";
 import { formatTimeRange } from "./format";
@@ -48,6 +49,8 @@ function stageRaw(formData: FormData): StageFormRaw {
 function revalidateProduction(jobId?: string): void {
   revalidatePath("/production");
   revalidatePath("/production/week");
+  revalidatePath("/production/plan");
+  revalidatePath("/production/my");
   revalidatePath("/production/stages/[id]", "page");
   revalidatePath("/jobs");
   revalidatePath("/");
@@ -311,6 +314,26 @@ export async function autoScheduleAction(
     revalidateProduction(jobId);
     return {
       success: `زمان‌بندی خودکار انجام شد: ${service.stageCountLabel(result.scheduledCount)}، از ${formatTimeRange(result.firstStart, result.lastEnd)}.`,
+      warning: service.buildConflictWarning(result.conflicts) ?? undefined,
+    };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function autoScheduleUnscheduledAction(
+  _prev: ActionState,
+  _formData: FormData,
+): Promise<ActionState> {
+  const actor = await actorFor("production.manage");
+  if ("error" in actor) return actor;
+
+  try {
+    const db = await getDb();
+    const result = await service.autoScheduleUnscheduledStages(db, actor.user);
+    revalidateProduction();
+    return {
+      success: `زمان‌بندی خودکار انجام شد: ${service.stageCountLabel(result.scheduledCount)} از ${toPersianDigits(result.jobCount)} کار، از ${formatTimeRange(result.firstStart!, result.lastEnd!)}.`,
       warning: service.buildConflictWarning(result.conflicts) ?? undefined,
     };
   } catch (error) {

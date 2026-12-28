@@ -104,6 +104,118 @@ export function autoScheduleChain(stages: readonly ChainStage[], anchor: Date): 
   return slots;
 }
 
+export type PackStageInput = {
+  id: string;
+  jobId: string;
+  position: number;
+  stationId: string;
+  durationMinutes: number;
+  status: string;
+  plannedStart: Date | null;
+  plannedEnd: Date | null;
+  actualStart: Date | null;
+};
+
+export type PackJobInput = { jobId: string; stages: readonly PackStageInput[] };
+
+type BusyInterval = { start: Date; end: Date };
+
+/** True when a pending stage still has no planned start or end. */
+export function isUnscheduledStage(stage: {
+  status: string;
+  plannedStart: Date | null;
+  plannedEnd: Date | null;
+}): boolean {
+  return stage.status === "pending" && (!stage.plannedStart || !stage.plannedEnd);
+}
+
+/** Time a stage that keeps its own plan (or is running now) blocks its station. */
+function occupiedInterval(stage: PackStageInput, now: Date): BusyInterval | null {
+  if (stage.status === "done") return null;
+  if (stage.plannedStart && stage.plannedEnd) {
+    return { start: stage.plannedStart, end: stage.plannedEnd };
+  }
+  if (stage.actualStart) {
+    const start = stage.actualStart;
+    const estimate = addMinutes(start, stage.durationMinutes);
+    const end = now.getTime() > estimate.getTime() ? now : estimate;
+    return { start, end };
+  }
+  return null;
+}
+
+/**
+ * First moment from `earliest` where a job of `durationMinutes` fits on the
+ * station without touching any busy interval.
+ */
+function earliestFreeSlot(
+  intervals: readonly BusyInterval[],
+  earliest: Date,
+  durationMinutes: number,
+): { plannedStart: Date; plannedEnd: Date } {
+  let candidate = earliest;
+  for (const interval of intervals) {
+    const candidateEnd = addMinutes(candidate, durationMinutes);
+    if (interval.start.getTime() >= candidateEnd.getTime()) break;
+    if (interval.end.getTime() > candidate.getTime()) candidate = interval.end;
+  }
+  return { plannedStart: candidate, plannedEnd: addMinutes(candidate, durationMinutes) };
+}
+
+/**
+ * Week-planner auto-scheduling: packs every unscheduled pending stage on its
+ * station, back to back and without overlap. Jobs come in the given order
+ * (earliest delivery first) and the stages of one job keep their route order:
+ * a stage starts after the previous stage of the same job ends. Stages that
+ * already have a plan keep it and block their station for that time.
+ */
+export function packUnscheduledStages(
+  jobs: readonly PackJobInput[],
+  anchor: Date,
+  now: Date = anchor,
+): ChainSlot[] {
+  const stationBusy = new Map<string, BusyInterval[]>();
+  const addBusy = (stationId: string, interval: BusyInterval) => {
+    const list = stationBusy.get(stationId) ?? [];
+    list.push(interval);
+    stationBusy.set(stationId, list);
+  };
+
+  const orderedJobs = jobs.map((job) => ({
+    jobId: job.jobId,
+    stages: job.stages.slice().sort((a, b) => a.position - b.position),
+  }));
+  // Every fixed stage blocks its station before the first new slot is chosen.
+  for (const job of orderedJobs) {
+    for (const stage of job.stages) {
+      const interval = occupiedInterval(stage, now);
+      if (interval) addBusy(stage.stationId, interval);
+    }
+  }
+
+  const slots: ChainSlot[] = [];
+  for (const job of orderedJobs) {
+    let cursor = anchor;
+    for (const stage of job.stages) {
+      if (stage.status === "done") continue;
+      if (isUnscheduledStage(stage)) {
+        const busy = (stationBusy.get(stage.stationId) ?? [])
+          .slice()
+          .sort((a, b) => a.start.getTime() - b.start.getTime());
+        const slot = earliestFreeSlot(busy, cursor, stage.durationMinutes);
+        const chainSlot = { id: stage.id, plannedStart: slot.plannedStart, plannedEnd: slot.plannedEnd };
+        slots.push(chainSlot);
+        addBusy(stage.stationId, { start: slot.plannedStart, end: slot.plannedEnd });
+        cursor = slot.plannedEnd;
+        continue;
+      }
+      const interval = occupiedInterval(stage, now);
+      if (interval && interval.end.getTime() > cursor.getTime()) cursor = interval.end;
+    }
+  }
+  return slots;
+}
+
 /**
  * Suggested plan for the stage after a finished one: it starts at the real
  * end of the previous stage and lasts its own estimated duration.

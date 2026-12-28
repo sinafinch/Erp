@@ -30,13 +30,16 @@ import {
   findConflicts,
   formatTehranTime,
   isStageOverdue,
+  isUnscheduledStage,
   nextStageSuggestion,
+  packUnscheduledStages,
   rangesOverlap,
   roundUpToStep,
   startOfWeekIso,
   tehranDayRange,
   toTehranDate,
   weekdayLabel,
+  type PackStageInput,
 } from "./schedule";
 import {
   jobStageHistory,
@@ -1558,6 +1561,122 @@ export async function autoScheduleJob(
     changedCount: changed.length,
     firstStart: slots[0].plannedStart,
     lastEnd: slots[slots.length - 1].plannedEnd,
+    conflicts,
+  };
+}
+
+export type PlannerAutoScheduleResult = {
+  scheduledCount: number;
+  jobCount: number;
+  firstStart: Date | null;
+  lastEnd: Date | null;
+  conflicts: StageConflict[];
+};
+
+/**
+ * Week-planner auto-scheduling: every open stage without planned time is put
+ * on its station, back to back and without overlap. Jobs come first by the
+ * nearest delivery date, and the stages of one job keep their route order.
+ */
+export async function autoScheduleUnscheduledStages(
+  db: Db,
+  actor: ProductionActor,
+  options: { now?: Date } = {},
+): Promise<PlannerAutoScheduleResult> {
+  assertManage(actor);
+  const now = options.now ?? new Date();
+
+  const rows = await db
+    .select({ stage: jobStages })
+    .from(jobStages)
+    .innerJoin(jobs, eq(jobStages.jobId, jobs.id))
+    .innerJoin(orders, eq(jobs.orderId, orders.id))
+    .where(
+      and(
+        ne(jobs.status, "delivered"),
+        ne(jobs.status, "cancelled"),
+        ne(orders.status, "delivered"),
+        ne(orders.status, "cancelled"),
+      ),
+    )
+    .orderBy(asc(orders.deliveryDate), asc(jobs.id), asc(jobStages.position));
+
+  const jobOrder: string[] = [];
+  const stagesByJob = new Map<string, PackStageInput[]>();
+  for (const row of rows) {
+    const list = stagesByJob.get(row.stage.jobId) ?? [];
+    if (list.length === 0) jobOrder.push(row.stage.jobId);
+    list.push({
+      id: row.stage.id,
+      jobId: row.stage.jobId,
+      position: row.stage.position,
+      stationId: row.stage.stationId,
+      durationMinutes: row.stage.durationMinutes,
+      status: row.stage.status,
+      plannedStart: row.stage.plannedStart,
+      plannedEnd: row.stage.plannedEnd,
+      actualStart: row.stage.actualStart,
+    });
+    stagesByJob.set(row.stage.jobId, list);
+  }
+
+  const pending = rows.map((row) => row.stage).filter((stage) => isUnscheduledStage(stage));
+  if (pending.length === 0) {
+    throw new AppError("مرحله‌ی بدون زمان‌بندی وجود ندارد. همه‌ی مراحل باز زمان‌بندی دارند.");
+  }
+
+  const anchor = roundUpToStep(now, 5);
+  const slots = packUnscheduledStages(
+    jobOrder.map((jobId) => ({ jobId, stages: stagesByJob.get(jobId) ?? [] })),
+    anchor,
+    now,
+  );
+  const byId = new Map(rows.map((row) => [row.stage.id, row.stage]));
+  const jobIds = new Set(slots.map((slot) => byId.get(slot.id)!.jobId));
+
+  await db.transaction(async (tx) => {
+    for (const slot of slots) {
+      const stage = byId.get(slot.id)!;
+      await tx
+        .update(jobStages)
+        .set({
+          plannedStart: slot.plannedStart,
+          plannedEnd: slot.plannedEnd,
+          updatedBy: actor.id,
+          updatedAt: now,
+        })
+        .where(eq(jobStages.id, slot.id));
+      await tx.insert(jobStageHistory).values({
+        stageId: slot.id,
+        jobId: stage.jobId,
+        fromStatus: stage.status,
+        toStatus: stage.status,
+        summary: `زمان‌بندی خودکار برنامه هفته: ${formatSlot(slot.plannedStart, slot.plannedEnd)}`,
+        changedBy: actor.id,
+        changedByName: actor.fullName,
+      });
+    }
+  });
+
+  const conflictMap = await findStageConflicts(
+    db,
+    slots.map((slot) => ({
+      key: slot.id,
+      stationId: byId.get(slot.id)!.stationId,
+      plannedStart: slot.plannedStart,
+      plannedEnd: slot.plannedEnd,
+    })),
+    slots.map((slot) => slot.id),
+  );
+  const conflicts = slots.flatMap((slot) => conflictMap.get(slot.id) ?? []);
+  const firstStart = new Date(Math.min(...slots.map((slot) => slot.plannedStart.getTime())));
+  const lastEnd = new Date(Math.max(...slots.map((slot) => slot.plannedEnd.getTime())));
+
+  return {
+    scheduledCount: slots.length,
+    jobCount: jobIds.size,
+    firstStart,
+    lastEnd,
     conflicts,
   };
 }

@@ -18,7 +18,9 @@ import {
   findConflicts,
   formatTehranTime,
   isStageOverdue,
+  isUnscheduledStage,
   nextStageSuggestion,
+  packUnscheduledStages,
   rangesOverlap,
   roundUpToStep,
   startOfWeekIso,
@@ -242,6 +244,109 @@ describe("scheduling rules (pure)", () => {
     const suggestion = nextStageSuggestion({ durationMinutes: 30 }, anchor);
     expect(suggestion.plannedStart.toISOString()).toBe("2026-12-26T06:00:00.000Z");
     expect(suggestion.plannedEnd.toISOString()).toBe("2026-12-26T06:30:00.000Z");
+  });
+
+  it("packs unscheduled stages on their stations back to back without overlap", () => {
+    const anchor = new Date("2026-12-26T06:00:00Z");
+    const stage = (
+      id: string,
+      jobId: string,
+      position: number,
+      stationId: string,
+      durationMinutes: number,
+      extra: Partial<{ status: string; plannedStart: Date | null; plannedEnd: Date | null }> = {},
+    ) => ({
+      id,
+      jobId,
+      position,
+      stationId,
+      durationMinutes,
+      status: "pending",
+      plannedStart: null,
+      plannedEnd: null,
+      actualStart: null,
+      ...extra,
+    });
+
+    // Two jobs; job A comes first. Both use station s1, job A also uses s2.
+    const slots = packUnscheduledStages(
+      [
+        {
+          jobId: "ja",
+          stages: [
+            stage("a1", "ja", 1, "s1", 60),
+            stage("a2", "ja", 2, "s2", 30),
+          ],
+        },
+        {
+          jobId: "jb",
+          stages: [
+            stage("b2", "jb", 2, "s1", 30),
+            stage("b1", "jb", 1, "s1", 45),
+          ],
+        },
+      ],
+      anchor,
+    );
+    const byId = new Map(slots.map((slot) => [slot.id, slot]));
+    const iso = (id: string) => [byId.get(id)!.plannedStart.toISOString(), byId.get(id)!.plannedEnd.toISOString()];
+    expect(iso("a1")).toEqual(["2026-12-26T06:00:00.000Z", "2026-12-26T07:00:00.000Z"]);
+    expect(iso("a2")).toEqual(["2026-12-26T07:00:00.000Z", "2026-12-26T07:30:00.000Z"]); // after a1
+    expect(iso("b1")).toEqual(["2026-12-26T07:00:00.000Z", "2026-12-26T07:45:00.000Z"]); // first free time of s1
+    expect(iso("b2")).toEqual(["2026-12-26T07:45:00.000Z", "2026-12-26T08:15:00.000Z"]); // after b1
+    expect(slots).toHaveLength(4);
+
+    // A planned stage keeps its time and blocks its station; new work goes after it.
+    const withPlan = packUnscheduledStages(
+      [
+        {
+          jobId: "jx",
+          stages: [
+            stage("x1", "jx", 1, "s1", 30, {
+              plannedStart: new Date("2026-12-26T06:30:00Z"),
+              plannedEnd: new Date("2026-12-26T07:00:00Z"),
+            }),
+            stage("x2", "jx", 2, "s2", 15),
+          ],
+        },
+      ],
+      anchor,
+    );
+    expect(withPlan.map((slot) => slot.id)).toEqual(["x2"]);
+    expect(withPlan[0].plannedStart.toISOString()).toBe("2026-12-26T07:00:00.000Z"); // after x1 ends
+    const busy = packUnscheduledStages(
+      [
+        { jobId: "jy", stages: [stage("y1", "jy", 1, "s1", 60)] },
+        {
+          jobId: "jz",
+          stages: [
+            stage("z1", "jz", 1, "s1", 30, {
+              plannedStart: new Date("2026-12-26T06:30:00Z"),
+              plannedEnd: new Date("2026-12-26T07:00:00Z"),
+            }),
+            stage("d1", "jz", 2, "s1", 30, {
+              status: "done",
+              plannedStart: new Date("2026-12-26T06:00:00Z"),
+              plannedEnd: new Date("2026-12-26T06:30:00Z"),
+            }),
+          ],
+        },
+      ],
+      anchor,
+    );
+    expect(busy[0].plannedStart.toISOString()).toBe("2026-12-26T07:00:00.000Z");
+    expect(busy[0].plannedEnd.toISOString()).toBe("2026-12-26T08:00:00.000Z");
+
+    expect(isUnscheduledStage({ status: "pending", plannedStart: null, plannedEnd: null })).toBe(true);
+    expect(isUnscheduledStage({ status: "in_progress", plannedStart: null, plannedEnd: null })).toBe(false);
+    expect(isUnscheduledStage({ status: "done", plannedStart: null, plannedEnd: null })).toBe(false);
+    expect(
+      isUnscheduledStage({
+        status: "pending",
+        plannedStart: new Date("2026-12-26T06:00:00Z"),
+        plannedEnd: new Date("2026-12-26T06:30:00Z"),
+      }),
+    ).toBe(false);
   });
 
   it("marks a stage late only when it is not done and its planned end has passed", () => {
@@ -1737,5 +1842,69 @@ describe("weekly planning board and station entry page", () => {
       stationName: "سلفون",
       status: "pending",
     });
+  });
+
+  it("schedules every unscheduled stage on the week planner back to back", async () => {
+    const now = new Date("2027-03-01T05:00:00Z"); // Monday 08:30 Tehran
+    const first = await createJob("کار زمان‌بندی گروهی یک", operator.id, "1000");
+    const second = await createJob("کار زمان‌بندی گروهی دو", operator.id, "1000");
+    const template = (await svc.listTemplates(db)).find((item) => item.name === "چاپ دیجیتال + سلفون + برش")!;
+    await svc.applyTemplateToJob(db, admin, first.jobId, { templateId: template.id });
+    await svc.applyTemplateToJob(db, admin, second.jobId, { templateId: template.id });
+
+    await expectAppError(svc.autoScheduleUnscheduledStages(db, operator, { now }), "دسترسی ندارید");
+
+    const result = await svc.autoScheduleUnscheduledStages(db, admin, { now });
+    expect(result.scheduledCount).toBeGreaterThanOrEqual(6);
+    expect(result.jobCount).toBeGreaterThanOrEqual(2);
+    expect(result.conflicts).toEqual([]);
+    expect(result.firstStart).not.toBeNull();
+    expect(result.lastEnd).not.toBeNull();
+    expect(result.firstStart!.getTime()).toBeLessThan(result.lastEnd!.getTime());
+    // nothing starts before the anchor (now rounded up to 5 minutes)
+    expect(result.firstStart!.getTime()).toBeGreaterThanOrEqual(now.getTime());
+
+    const jobs = [
+      (await svc.getJobProduction(db, first.jobId))!,
+      (await svc.getJobProduction(db, second.jobId))!,
+    ];
+    for (const job of jobs) {
+      expect(job.stages).toHaveLength(3);
+      for (const stage of job.stages) {
+        expect(stage.plannedStart).not.toBeNull();
+        expect(stage.plannedEnd).not.toBeNull();
+      }
+      // the stages of one job stay in route order
+      for (let i = 1; i < job.stages.length; i += 1) {
+        expect(job.stages[i].plannedStart!.getTime()).toBeGreaterThanOrEqual(
+          job.stages[i - 1].plannedEnd!.getTime(),
+        );
+      }
+    }
+    // no overlap between the new stages of the two jobs on the same station
+    const all = jobs.flatMap((job) => job.stages);
+    for (let i = 0; i < all.length; i += 1) {
+      for (let j = i + 1; j < all.length; j += 1) {
+        if (all[i].stationId !== all[j].stationId) continue;
+        expect(
+          rangesOverlap(
+            all[i].plannedStart!,
+            all[i].plannedEnd!,
+            all[j].plannedStart!,
+            all[j].plannedEnd!,
+          ),
+        ).toBe(false);
+      }
+    }
+
+    // the week planner now shows them and the unscheduled list is empty
+    const week = await svc.getPlannerWeek(db, "2027-03-01", now);
+    expect(week.unscheduled).toEqual([]);
+    const stageIds = week.days.flatMap((day) => day.stages.map((stage) => stage.id));
+    expect(stageIds).toContain(all[0].id);
+    expect(stageIds).toContain(all[all.length - 1].id);
+
+    // a second run finds nothing left to schedule
+    await expectAppError(svc.autoScheduleUnscheduledStages(db, admin, { now }), "بدون زمان‌بندی وجود ندارد");
   });
 });

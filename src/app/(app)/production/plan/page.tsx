@@ -3,6 +3,8 @@ import Link from "next/link";
 import { getDb } from "@/db/client";
 import { addDaysIso, formatJalaliDate, isIsoDate, toPersianDigits, todayIsoDate } from "@/lib/format";
 import { requirePermission } from "@/modules/auth/guard";
+import { hasPermission } from "@/modules/auth/permissions";
+import { AutoSchedulePlanButton } from "@/modules/production/components/auto-schedule-plan-button";
 import { formatDuration, formatTimeRange, stageStatusBadgeClass } from "@/modules/production/format";
 import {
   addMinutes,
@@ -52,7 +54,8 @@ export default async function ProductionPlanPage({
 }: {
   searchParams: Promise<{ start?: string; station?: string }>;
 }) {
-  await requirePermission("production.view");
+  const actor = await requirePermission("production.view");
+  const canManage = hasPermission(actor.permissions, "production.manage");
   const sp = await searchParams;
   const today = todayIsoDate();
   const now = new Date();
@@ -289,17 +292,22 @@ export default async function ProductionPlanPage({
             مراحل بدون زمان‌بندی
             <span className="badge badge-gray">{toPersianDigits(unscheduled.length)} مرحله</span>
           </h2>
-          <Link className="btn btn-secondary btn-small" href="/production/templates">
-            الگوهای مسیر
-          </Link>
+          <div className="quick-links">
+            {canManage && unscheduled.length > 0 && <AutoSchedulePlanButton />}
+            <Link className="btn btn-secondary btn-small" href="/production/templates">
+              الگوهای مسیر
+            </Link>
+          </div>
         </div>
         {unscheduled.length === 0 ? (
           <p className="muted">همه‌ی مراحل باز زمان برنامه‌ریزی‌شده دارند.</p>
         ) : (
           <>
             <p className="muted small">
-              این مراحل هنوز زمان شروع و پایان ندارند، پس در جدول هفته دیده نمی‌شوند. از صفحه‌ی
-              مسیر تولید هر کار («زمان‌بندی خودکار» یا ویرایش مرحله) می‌شود آن‌ها را زمان‌بندی کرد.
+              این مراحل هنوز زمان شروع و پایان ندارند، پس در جدول هفته دیده نمی‌شوند. دکمه‌ی
+              «زمان‌بندی خودکار همه» آن‌ها را به ترتیب نزدیک‌ترین تحویل، پشت سر هم و بدون تداخل روی
+              ایستگاه‌ها می‌چیند. زمان هر مرحله را هم می‌شود از صفحه‌ی مسیر تولید هر کار («زمان‌بندی
+              خودکار» یا ویرایش مرحله) تنظیم کرد.
             </p>
             <div className="table-wrap">
               <table className="table schedule-table">
