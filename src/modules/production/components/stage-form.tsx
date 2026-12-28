@@ -247,7 +247,7 @@ export function StageForm({ mode, jobId, stageId = "", jobQuantity, stations, us
           </div>
           <div className="form-row">
             <label className="field">
-              <span>تعداد چاپ (اختیاری)</span>
+              <span>تعداد تولید (اختیاری)</span>
               <input
                 className="input"
                 type="text"

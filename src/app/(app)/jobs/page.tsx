@@ -136,6 +136,11 @@ export default async function MyJobsPage({
           <p className="muted">کارهایی که به شما سپرده شده است، با تعداد و تاریخ تحویل.</p>
         </div>
         <div className="quick-links">
+          {hasPermission(user.permissions, "production.update_own_stage") && (
+            <Link className="btn btn-primary" href="/production/my">
+              ثبت تولید من
+            </Link>
+          )}
           {canSee && (
             <Link className="btn btn-secondary" href="/orders">
               همه سفارش‌ها

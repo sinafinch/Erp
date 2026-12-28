@@ -21,6 +21,7 @@ import {
   nextStageSuggestion,
   rangesOverlap,
   roundUpToStep,
+  startOfWeekIso,
   tehranDayRange,
   tehranLocalToDate,
   toTehranDate,
@@ -459,7 +460,7 @@ describe("validation (pure)", () => {
 
     expect(() => validateStageInput({ ...base, setupMinutes: "x" })).toThrow("زمان آماده‌سازی");
     expect(() => validateStageInput({ ...base, minutesPer1000: "x" })).toThrow("هر ۱۰۰۰ واحد");
-    expect(() => validateStageInput({ ...base, printedQuantity: "-1" })).toThrow("تعداد چاپ");
+    expect(() => validateStageInput({ ...base, printedQuantity: "-1" })).toThrow("تعداد تولید");
     expect(() => validateStageInput({ ...base, wasteQuantity: "1.2345" })).toThrow("تعداد ضایعات");
     expect(() => validateStageInput({ ...base, paper: "x".repeat(201) })).toThrow("کاغذ");
     expect(() => validateStageInput({ ...base, inkCode: "x".repeat(101) })).toThrow("کد مرکب");
@@ -468,8 +469,8 @@ describe("validation (pure)", () => {
       validateStageInput({ ...base, actualStart: "2026-12-20T10:00", actualEnd: "2026-12-20T09:00" }),
     ).toThrow("بعد از زمان شروع واقعی");
 
-    expect(parseOptionalQuantity("", "تعداد چاپ")).toBeNull();
-    expect(parseOptionalQuantity("0", "تعداد چاپ")).toBe(0);
+    expect(parseOptionalQuantity("", "تعداد تولید")).toBeNull();
+    expect(parseOptionalQuantity("0", "تعداد تولید")).toBe(0);
   });
 });
 
@@ -892,14 +893,32 @@ describe("stage status and the scheduling chain", () => {
     await expectAppError(svc.changeStageStatus(db, admin, stage1, { status: "bogus", note: "" }), "معتبر نیست");
     await expectAppError(svc.changeStageStatus(db, admin, EMPTY_ID, { status: "in_progress", note: "" }), "پیدا نشد");
 
-    // an in-progress stage cannot be removed or replaced by a template
-    await svc.changeStageStatus(db, admin, stage2, { status: "in_progress", note: "" });
-    await expectAppError(svc.removeStage(db, admin, stage2), "شروع‌شده یا تمام‌شده");
+    // the manager follows the same order: stage 2 and stage 3 wait for stage 1
     await expectAppError(
-      svc.applyTemplateToJob(db, admin, jobC, { templateId: template.id, replace: true }),
+      svc.changeStageStatus(db, admin, stage2, { status: "in_progress", note: "" }),
+      "اول مرحله‌ی «چاپ دیجیتال»",
+    );
+    await expectAppError(
+      svc.changeStageStatus(db, admin, stage3, { status: "in_progress", note: "" }),
+      "اول مرحله‌ی «چاپ دیجیتال»",
+    );
+
+    // an in-progress stage cannot be removed or replaced by a template
+    const started = await createJob("کار شروع‌شده", operator.id);
+    await svc.applyTemplateToJob(db, admin, started.jobId, { templateId: template.id });
+    const startedDetail = (await svc.getJobProduction(db, started.jobId))!;
+    const startedStage = startedDetail.stages[0].id;
+    await svc.changeStageStatus(db, admin, startedStage, { status: "in_progress", note: "" });
+    await expectAppError(svc.removeStage(db, admin, startedStage), "شروع‌شده یا تمام‌شده");
+    await expectAppError(
+      svc.applyTemplateToJob(db, admin, started.jobId, { templateId: template.id, replace: true }),
       "شروع یا تمام شده",
     );
-    await expectAppError(svc.changeStageStatus(db, admin, stage2, { status: "in_progress", note: "" }), "عوض نشده");
+    await expectAppError(
+      svc.changeStageStatus(db, admin, startedStage, { status: "in_progress", note: "" }),
+      "عوض نشده",
+    );
+    await svc.changeStageStatus(db, admin, startedStage, { status: "done", note: "" });
   });
 
   it("fills real times and suggests the next stage start from the real end", async () => {
@@ -957,7 +976,9 @@ describe("stage status and the scheduling chain", () => {
     expect(finishedAgain.nextSuggestion?.plannedStart.getTime()).toBe(s1.actualEnd!.getTime());
     expect(s2b.plannedStart!.getTime()).toBe(s1.actualEnd!.getTime());
 
-    // stage 2 (no assignee) is «در حال انجام» from the previous test; finish it as admin → stage 3 gets planned
+    // stage 2 (no assignee) is still waiting; the manager starts it now that stage 1 is done,
+    // then finishes it → stage 3 gets planned
+    await svc.changeStageStatus(db, admin, stage2, { status: "in_progress", note: "" });
     const finish2 = await svc.changeStageStatus(db, admin, stage2, { status: "done", note: "" });
     detail = (await svc.getJobProduction(db, jobC))!;
     const s2c = detail.stages.find((stage) => stage.id === stage2)!;
@@ -1120,7 +1141,7 @@ describe("duration from quantity and station work log", () => {
     });
     await expectAppError(
       svc.changeStageStatus(db, operator, s2.id, { status: "in_progress", note: "", printedQuantity: "-5" }),
-      "تعداد چاپ",
+      "تعداد تولید",
     );
     await expectAppError(
       svc.changeStageStatus(db, operator, s2.id, { status: "in_progress", note: "", wasteQuantity: "abc" }),
@@ -1160,7 +1181,7 @@ describe("duration from quantity and station work log", () => {
     expect(detail.stages.map((stage) => stage.status)).toEqual(["done", "done"]);
   });
 
-  it("keeps the manager-defined stage order for operators and lets a manager override", async () => {
+  it("keeps the stage order of the manager-defined route for everyone", async () => {
     const created = await createJob("ترتیب مراحل کار", operator.id, "1000");
     const template = (await svc.listTemplates(db)).find((item) => item.name === "چاپ دیجیتال + سلفون + برش")!;
     await svc.applyTemplateToJob(db, admin, created.jobId, { templateId: template.id });
@@ -1209,8 +1230,11 @@ describe("duration from quantity and station work log", () => {
     await svc.changeStageStatus(db, operator, s1.id, { status: "done", note: "" });
     await svc.changeStageStatus(db, operator, s2.id, { status: "in_progress", note: "" });
 
-    // a manager defines the workflow and can start or move any stage
-    await svc.changeStageStatus(db, admin, s3.id, { status: "in_progress", note: "" });
+    // the manager follows the same order too: stage 3 cannot start while stage 2 is running
+    await expectAppError(
+      svc.changeStageStatus(db, admin, s3.id, { status: "in_progress", note: "" }),
+      "اول مرحله‌ی «سلفون»",
+    );
 
     // the operator records the work log of the own stage while it is in progress
     await svc.changeStageStatus(db, operator, s2.id, {
@@ -1220,11 +1244,12 @@ describe("duration from quantity and station work log", () => {
       wasteQuantity: "20",
     });
     detail = (await svc.getJobProduction(db, created.jobId))!;
-    expect(detail.stages.map((stage) => stage.status)).toEqual(["done", "in_progress", "in_progress"]);
+    expect(detail.stages.map((stage) => stage.status)).toEqual(["done", "in_progress", "pending"]);
     expect(detail.stages[1]).toMatchObject({ printedQuantity: 980, wasteQuantity: 20 });
 
     // close the work so no running stage is left for the day-view tests
     await svc.changeStageStatus(db, admin, s2.id, { status: "done", note: "" });
+    await svc.changeStageStatus(db, admin, s3.id, { status: "in_progress", note: "" });
     await svc.changeStageStatus(db, admin, s3.id, { status: "done", note: "" });
     detail = (await svc.getJobProduction(db, created.jobId))!;
     expect(detail.stages.map((stage) => stage.status)).toEqual(["done", "done", "done"]);
@@ -1546,8 +1571,8 @@ describe("daily schedule, weekly view, my stages and dashboard stats", () => {
   });
 
   it("counts today's stages, overdue stages and running jobs for the dashboard", async () => {
-    // a stage in progress on job F (it was planned on the 29th) → one job "in progress"
-    await svc.changeStageStatus(db, admin, jobFStageB, { status: "in_progress", note: "" });
+    // the first stage of job F (planned on the 29th) is running → one job "in progress"
+    await svc.changeStageStatus(db, admin, jobFStageA, { status: "in_progress", note: "" });
 
     const stats = await svc.getProductionStats(db, new Date("2026-12-29T10:00:00Z")); // 13:30 Tehran
     expect(stats.todayStages).toBe(4);
@@ -1561,6 +1586,10 @@ describe("daily schedule, weekly view, my stages and dashboard stats", () => {
     expect(day.groups.find((group) => group.stationName === "سلفون")!.stages[0].isOverdue).toBe(false);
     expect(day.groups.find((group) => group.stationId === stationDiecut)!.stages).toHaveLength(2);
     void jobGOrder;
+
+    // close the running stage so later tests do not see it as still running
+    await svc.changeStageStatus(db, admin, jobFStageA, { status: "done", note: "" });
+    expect((await svc.getProductionStats(db, new Date("2026-12-29T10:00:00Z"))).activeJobs).toBe(0);
   });
 });
 
@@ -1579,6 +1608,7 @@ describe("closed jobs and orders", () => {
     const detail = (await svc.getJobProduction(db, delivered.jobId))!;
     const stageId = detail.stages[0].id;
     await svc.changeStageStatus(db, admin, stageId, { status: "in_progress", note: "" });
+    await svc.changeStageStatus(db, admin, stageId, { status: "done", note: "" });
     for (const status of ["ready_print", "printing", "ready_delivery", "delivered"]) {
       await orderSvc.changeJobStatus(db, admin, delivered.jobId, { status, note: "" });
     }
@@ -1597,5 +1627,115 @@ describe("closed jobs and orders", () => {
     );
     await expectAppError(svc.moveStage(db, admin, stageId, "down"), "قابل تغییر نیست");
     await expectAppError(svc.removeStage(db, admin, stageId), "قابل تغییر نیست");
+  });
+});
+
+// ---------- weekly planning board and station entry page ----------
+
+describe("weekly planning board and station entry page", () => {
+  it("finds the Saturday of the Persian week", () => {
+    expect(startOfWeekIso("2026-12-26")).toBe("2026-12-26"); // Saturday
+    expect(startOfWeekIso("2026-12-27")).toBe("2026-12-26"); // Sunday
+    expect(startOfWeekIso("2026-12-25")).toBe("2026-12-19"); // Friday → previous Saturday
+    expect(startOfWeekIso("2027-01-01")).toBe("2026-12-26"); // Friday
+  });
+
+  it("puts every planned stage of the week on its day and lists unscheduled stages", async () => {
+    const created = await createJob("کار برنامه هفته", operator.id, "1000");
+    const template = (await svc.listTemplates(db)).find((item) => item.name === "چاپ دیجیتال + سلفون + برش")!;
+    await svc.applyTemplateToJob(db, admin, created.jobId, { templateId: template.id });
+    const detail = (await svc.getJobProduction(db, created.jobId))!;
+    const [s1, s2, s3] = detail.stages;
+    await svc.updateStage(db, admin, s1.id, {
+      name: s1.name,
+      stationId: stationDigital,
+      assigneeId: operator.id,
+      durationMinutes: "120",
+      setupMinutes: "20",
+      minutesPer1000: "40",
+      plannedStart: "2027-01-04T09:00", // Monday 09:00–11:00 Tehran
+      plannedEnd: "2027-01-04T11:00",
+      note: "",
+    });
+    await svc.updateStage(db, admin, s2.id, {
+      name: s2.name,
+      stationId: stationLamination,
+      assigneeId: operator.id,
+      durationMinutes: "30",
+      setupMinutes: "10",
+      minutesPer1000: "20",
+      plannedStart: "2027-01-05T10:00", // Tuesday 10:00–10:30 Tehran
+      plannedEnd: "2027-01-05T10:30",
+      note: "",
+    });
+
+    // 11:30 Tehran on Monday: the print stage is late, the lamination stage is tomorrow
+    const week = await svc.getPlannerWeek(db, "2027-01-03", new Date("2027-01-04T08:00:00Z"));
+    expect(week.startDate).toBe("2027-01-02"); // Saturday
+    expect(week.endDate).toBe("2027-01-08");
+    expect(week.days).toHaveLength(7);
+    expect(week.days[2].stages.map((stage) => stage.orderNumber)).toEqual([detail.orderNumber]);
+    expect(week.days[2].stages[0]).toMatchObject({
+      name: "چاپ دیجیتال",
+      stationName: "چاپ دیجیتال",
+      assigneeName: "اپراتور تست",
+      isOverdue: true,
+    });
+    expect(week.days[3].stages.map((stage) => stage.name)).toEqual(["سلفون"]);
+    expect(week.days[0].stages).toEqual([]);
+    expect(week.overdueCount).toBe(1);
+    expect(week.totalStages).toBe(2);
+
+    // the third stage has no planned time and is listed as unscheduled
+    expect(week.unscheduled.find((stage) => stage.id === s3.id)).toMatchObject({
+      jobId: created.jobId,
+      orderNumber: detail.orderNumber,
+      name: "برش",
+      stationName: "برش",
+    });
+  });
+
+  it("lists the open stages of the operator and marks stages waiting for earlier ones", async () => {
+    const created = await createJob("کار ثبت تولید", operator.id, "1000");
+    const template = (await svc.listTemplates(db)).find((item) => item.name === "چاپ دیجیتال + سلفون + برش")!;
+    await svc.applyTemplateToJob(db, admin, created.jobId, { templateId: template.id });
+    const detail = (await svc.getJobProduction(db, created.jobId))!;
+    const [s1, s2] = detail.stages;
+    for (const stage of detail.stages) {
+      await svc.updateStage(db, admin, stage.id, {
+        name: stage.name,
+        stationId: stage.stationId,
+        assigneeId: operator.id,
+        durationMinutes: String(stage.durationMinutes),
+        setupMinutes: String(stage.setupMinutes),
+        minutesPer1000: String(stage.minutesPer1000),
+        plannedStart: "2027-02-01T09:00",
+        plannedEnd: "",
+        note: "",
+      });
+    }
+
+    const now = new Date("2027-02-01T05:30:00Z"); // 09:00 Tehran
+    const before = await svc.listMyWorkStages(db, operator.id, now);
+    const allBefore = [...before.overdue, ...before.today, ...before.tomorrow, ...before.later];
+    expect(before.today.map((stage) => stage.id)).toContain(s1.id);
+    expect(allBefore.find((stage) => stage.id === s1.id)).toMatchObject({
+      blockedByPrevious: false,
+      jobQuantity: 1000,
+      stationName: "چاپ دیجیتال",
+    });
+    expect(allBefore.find((stage) => stage.id === s2.id)?.blockedByPrevious).toBe(true);
+
+    // after the first stage is done, the second stage is no longer blocked
+    await svc.changeStageStatus(db, operator, s1.id, { status: "in_progress", note: "" });
+    await svc.changeStageStatus(db, operator, s1.id, { status: "done", note: "" });
+    const after = await svc.listMyWorkStages(db, operator.id, new Date("2027-02-01T06:00:00Z"));
+    const allAfter = [...after.overdue, ...after.today, ...after.tomorrow, ...after.later];
+    expect(allAfter.find((stage) => stage.id === s1.id)).toBeUndefined(); // done stages leave the entry page
+    expect(allAfter.find((stage) => stage.id === s2.id)).toMatchObject({
+      blockedByPrevious: false,
+      stationName: "سلفون",
+      status: "pending",
+    });
   });
 });

@@ -110,7 +110,7 @@ export default async function JobProductionPage({ params }: { params: Promise<{ 
         {!canManage && detail.stages.length > 0 && (
           <p className="muted small">
             مسیر و تنظیمات مرحله‌ها (ایستگاه، مسئول، مدت، کاغذ و کد مرکب) را مدیر تعیین می‌کند.
-            هر مرحله را طبق همین ترتیب جلو ببرید؛ مرحله‌ی بعدی وقتی شروع می‌شود که مرحله‌های قبلی
+            مراحل طبق همین ترتیب جلو می‌روند؛ مرحله‌ی بعدی وقتی شروع می‌شود که همه‌ی مرحله‌های قبلی
             تمام شده باشند.
           </p>
         )}
@@ -146,9 +146,12 @@ export default async function JobProductionPage({ params }: { params: Promise<{ 
                     .slice(0, index)
                     .some((previous) => previous.status !== "done");
                   const isAssignee = stage.assigneeId === actor.id;
+                  // Even a manager cannot start a stage before the earlier ones are done.
+                  const orderBlocked = previousPending && stage.status !== "in_progress";
                   const canChangeStatus =
                     !detail.isClosed &&
-                    (canManage || (canOwnStage && isAssignee && !previousPending));
+                    !orderBlocked &&
+                    (canManage || (canOwnStage && isAssignee));
                   const rows = detail.stages.length;
                   const finished = stage.status === "done";
                   return (
@@ -229,7 +232,7 @@ export default async function JobProductionPage({ params }: { params: Promise<{ 
                         {(stage.printedQuantity !== null || stage.wasteQuantity !== null) && (
                           <span className="item-sub">
                             {stage.printedQuantity !== null
-                              ? `تعداد چاپ: ${formatQuantity(stage.printedQuantity)}`
+                              ? `تعداد تولید: ${formatQuantity(stage.printedQuantity)}`
                               : ""}
                             {stage.printedQuantity !== null && stage.wasteQuantity !== null ? " · " : ""}
                             {stage.wasteQuantity !== null
@@ -283,9 +286,9 @@ export default async function JobProductionPage({ params }: { params: Promise<{ 
                               </Link>
                             </div>
                           )}
-                          {!canChangeStatus && !canManage && !finished && (
+                          {!detail.isClosed && !canChangeStatus && (orderBlocked || !finished) && (
                             <span className="muted small">
-                              {isAssignee && previousPending
+                              {orderBlocked
                                 ? "در انتظار تمام شدن مرحله‌های قبلی"
                                 : "تغییر با مسئول مرحله است."}
                             </span>

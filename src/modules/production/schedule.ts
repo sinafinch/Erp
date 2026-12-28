@@ -212,3 +212,11 @@ export function formatTehranTime(date: Date | null | undefined): string {
 export function weekdayLabel(isoDate: string): string {
   return weekdayFormatter.format(new Date(`${isoDate}T12:00:00Z`));
 }
+
+/** Saturday of the Persian week that contains the given date ("YYYY-MM-DD"). */
+export function startOfWeekIso(isoDate: string): string {
+  const [y, mo, d] = isoDate.split("-").map(Number);
+  const dow = new Date(Date.UTC(y, mo - 1, d, 12, 0, 0)).getUTCDay(); // 0 = Sunday … 6 = Saturday
+  const diff = (dow + 1) % 7; // Saturday → 0, Sunday → 1, … Friday → 6
+  return addDaysIso(isoDate, -diff);
+}

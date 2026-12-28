@@ -282,7 +282,7 @@ export function validateStageInput(raw: StageFormRaw): StageData {
     throw new AppError("زمان پایان واقعی باید بعد از زمان شروع واقعی باشد.");
   }
 
-  const printedQuantity = parseOptionalQuantity(raw.printedQuantity, "تعداد چاپ");
+  const printedQuantity = parseOptionalQuantity(raw.printedQuantity, "تعداد تولید");
   const wasteQuantity = parseOptionalQuantity(raw.wasteQuantity, "تعداد ضایعات");
 
   const paper = (raw.paper ?? "").trim() || null;

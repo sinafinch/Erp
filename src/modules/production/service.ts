@@ -33,6 +33,7 @@ import {
   nextStageSuggestion,
   rangesOverlap,
   roundUpToStep,
+  startOfWeekIso,
   tehranDayRange,
   toTehranDate,
   weekdayLabel,
@@ -231,6 +232,75 @@ export type ProductionStats = {
   activeJobs: number;
 };
 
+export type MyWorkStage = {
+  id: string;
+  jobId: string;
+  orderId: string;
+  orderNumber: string;
+  jobDescription: string;
+  jobQuantity: number;
+  customerName: string;
+  deliveryDate: string;
+  name: string;
+  stationName: string;
+  setupMinutes: number;
+  minutesPer1000: number;
+  durationMinutes: number;
+  paper: string | null;
+  inkCode: string | null;
+  printedQuantity: number | null;
+  wasteQuantity: number | null;
+  plannedStart: Date | null;
+  plannedEnd: Date | null;
+  actualStart: Date | null;
+  actualEnd: Date | null;
+  actualMinutes: number | null;
+  status: StageStatus;
+  note: string | null;
+  isOverdue: boolean;
+  /** True when an earlier stage of the same job is not done yet. */
+  blockedByPrevious: boolean;
+};
+
+export type MyWorkStages = {
+  overdue: MyWorkStage[];
+  today: MyWorkStage[];
+  tomorrow: MyWorkStage[];
+  later: MyWorkStage[];
+};
+
+export type PlannerDay = {
+  date: string;
+  weekday: string;
+  stages: ScheduleStageItem[];
+};
+
+export type PlannerUnscheduledStage = {
+  id: string;
+  jobId: string;
+  orderId: string;
+  orderNumber: string;
+  jobDescription: string;
+  customerName: string;
+  deliveryDate: string;
+  name: string;
+  stationId: string;
+  stationName: string;
+  assigneeName: string | null;
+  durationMinutes: number;
+  status: StageStatus;
+  isOverdue: boolean;
+};
+
+export type PlannerWeek = {
+  startDate: string;
+  endDate: string;
+  days: PlannerDay[];
+  unscheduled: PlannerUnscheduledStage[];
+  totalStages: number;
+  overdueCount: number;
+};
+
 // ---------- helpers ----------
 
 function assertManage(actor: ProductionActor): void {
@@ -349,7 +419,7 @@ async function loadStageContext(db: Db, stageId: string) {
 }
 
 /**
- * The stage order of the manager-defined route is binding for the station:
+ * The stage order of the manager-defined route is binding for everyone:
  * a stage cannot start before every earlier stage of the job is done.
  */
 async function assertStageOrderReady(db: Db, stage: { jobId: string; position: number }): Promise<void> {
@@ -1229,7 +1299,7 @@ export async function changeStageStatus(
       `تغییر وضعیت مرحله از «${stageStatusLabel(from)}» به «${stageStatusLabel(status)}» مجاز نیست.`,
     );
   }
-  if (!sameStatus && !canManage && status === "in_progress") {
+  if (!sameStatus && status === "in_progress") {
     await assertStageOrderReady(db, ctx.stage);
   }
   if (sameStatus && !canManage && from === "pending") {
@@ -1240,7 +1310,7 @@ export async function changeStageStatus(
 
   const hasPrinted = raw.printedQuantity !== undefined;
   const hasWaste = raw.wasteQuantity !== undefined;
-  const printed = hasPrinted ? parseOptionalQuantity(raw.printedQuantity, "تعداد چاپ") : undefined;
+  const printed = hasPrinted ? parseOptionalQuantity(raw.printedQuantity, "تعداد تولید") : undefined;
   const waste = hasWaste ? parseOptionalQuantity(raw.wasteQuantity, "تعداد ضایعات") : undefined;
   const providedStart =
     raw.actualStart !== undefined ? parseOptionalActualTime(raw.actualStart, "زمان شروع واقعی") : undefined;
@@ -1285,7 +1355,7 @@ export async function changeStageStatus(
   const changedFields: string[] = [];
   if (updates.printedQuantity !== undefined) {
     if (updates.printedQuantity === ctx.stage.printedQuantity) delete updates.printedQuantity;
-    else changedFields.push("تعداد چاپ");
+    else changedFields.push("تعداد تولید");
   }
   if (updates.wasteQuantity !== undefined) {
     if (updates.wasteQuantity === ctx.stage.wasteQuantity) delete updates.wasteQuantity;
@@ -1310,7 +1380,7 @@ export async function changeStageStatus(
 
   const workParts: string[] = [];
   if (updates.printedQuantity !== undefined && updates.printedQuantity !== null) {
-    workParts.push(`تعداد چاپ: ${toPersianDigits(updates.printedQuantity)}`);
+    workParts.push(`تعداد تولید: ${toPersianDigits(updates.printedQuantity)}`);
   }
   if (updates.wasteQuantity !== undefined && updates.wasteQuantity !== null) {
     workParts.push(`تعداد ضایعات: ${toPersianDigits(updates.wasteQuantity)}`);
@@ -1789,6 +1859,243 @@ export async function listMyStages(
     .sort((a, b) => time(a) - time(b));
 
   return { today: todays, tomorrow: tomorrows, overdue };
+}
+
+/**
+ * Open stages assigned to one user for the station entry page, grouped by
+ * overdue, today, tomorrow and later (Tehran calendar). A stage that still has
+ * an unfinished earlier stage in its job is marked as blocked.
+ */
+export async function listMyWorkStages(
+  db: Db,
+  userId: string,
+  now: Date = new Date(),
+): Promise<MyWorkStages> {
+  const rows = await db
+    .select({
+      stage: jobStages,
+      stationName: productionStations.name,
+      jobId: jobs.id,
+      orderId: orders.id,
+      orderNumber: orders.number,
+      jobDescription: jobs.description,
+      jobQuantity: jobs.quantity,
+      customerName: customers.name,
+      deliveryDate: orders.deliveryDate,
+    })
+    .from(jobStages)
+    .innerJoin(productionStations, eq(jobStages.stationId, productionStations.id))
+    .innerJoin(jobs, eq(jobStages.jobId, jobs.id))
+    .innerJoin(orders, eq(jobs.orderId, orders.id))
+    .innerJoin(customers, eq(orders.customerId, customers.id))
+    .where(and(eq(jobStages.assigneeId, userId), ne(jobStages.status, "done")));
+
+  const jobIds = [...new Set(rows.map((row) => row.jobId))];
+  const stagesByJob = new Map<string, Array<{ position: number; status: string }>>();
+  if (jobIds.length > 0) {
+    const all = await db
+      .select({ jobId: jobStages.jobId, position: jobStages.position, status: jobStages.status })
+      .from(jobStages)
+      .where(inArray(jobStages.jobId, jobIds))
+      .orderBy(asc(jobStages.position));
+    for (const row of all) {
+      const list = stagesByJob.get(row.jobId) ?? [];
+      list.push({ position: row.position, status: row.status });
+      stagesByJob.set(row.jobId, list);
+    }
+  }
+
+  const items: MyWorkStage[] = rows.map((row) => {
+    const stage = row.stage;
+    const blockedByPrevious = (stagesByJob.get(row.jobId) ?? []).some(
+      (other) => other.position < stage.position && other.status !== "done",
+    );
+    return {
+      id: stage.id,
+      jobId: row.jobId,
+      orderId: row.orderId,
+      orderNumber: row.orderNumber,
+      jobDescription: row.jobDescription,
+      jobQuantity: row.jobQuantity,
+      customerName: row.customerName,
+      deliveryDate: row.deliveryDate,
+      name: stage.name,
+      stationName: row.stationName,
+      setupMinutes: stage.setupMinutes,
+      minutesPer1000: stage.minutesPer1000,
+      durationMinutes: stage.durationMinutes,
+      paper: stage.paper,
+      inkCode: stage.inkCode,
+      printedQuantity: stage.printedQuantity,
+      wasteQuantity: stage.wasteQuantity,
+      plannedStart: stage.plannedStart,
+      plannedEnd: stage.plannedEnd,
+      actualStart: stage.actualStart,
+      actualEnd: stage.actualEnd,
+      actualMinutes: actualMinutesBetween(stage.actualStart, stage.actualEnd),
+      status: stage.status as StageStatus,
+      note: stage.note,
+      isOverdue: isStageOverdue(stage, now),
+      blockedByPrevious,
+    };
+  });
+
+  const todayIso = toTehranDate(now);
+  const tomorrowIso = addDaysIso(todayIso, 1);
+  const today = tehranDayRange(todayIso);
+  const tomorrow = tehranDayRange(tomorrowIso);
+  const time = (item: MyWorkStage) => (item.plannedStart ?? item.actualStart)?.getTime() ?? 0;
+  const hitsRange = (item: MyWorkStage, range: { start: Date; end: Date }) => {
+    if (item.plannedStart && item.plannedEnd) {
+      return rangesOverlap(item.plannedStart, item.plannedEnd, range.start, range.end);
+    }
+    if (item.plannedStart) {
+      return item.plannedStart >= range.start && item.plannedStart < range.end;
+    }
+    if (item.actualStart && (item.status === "in_progress" || item.status === "paused")) {
+      return item.actualStart < range.end && (!item.actualEnd || item.actualEnd > range.start);
+    }
+    return false;
+  };
+
+  const overdue = items.filter((item) => item.isOverdue).sort((a, b) => time(a) - time(b));
+  const rest = items.filter((item) => !item.isOverdue);
+  const todayItems = rest.filter((item) => hitsRange(item, today)).sort((a, b) => time(a) - time(b));
+  const tomorrowItems = rest
+    .filter((item) => !todayItems.includes(item) && hitsRange(item, tomorrow))
+    .sort((a, b) => time(a) - time(b));
+  const later = rest
+    .filter((item) => !todayItems.includes(item) && !tomorrowItems.includes(item))
+    .sort((a, b) => time(a) - time(b));
+
+  return { overdue, today: todayItems, tomorrow: tomorrowItems, later };
+}
+
+/**
+ * Weekly planning board: every stage that has planned (or real running) time in
+ * the week from Saturday to Friday, day by day, plus the open stages that still
+ * have no planned time.
+ */
+export async function getPlannerWeek(
+  db: Db,
+  rawStart: string,
+  now: Date = new Date(),
+): Promise<PlannerWeek> {
+  const startDate = startOfWeekIso(isIsoDate(rawStart) ? rawStart : todayIsoDate(now));
+  const endDate = addDaysIso(startDate, 6);
+  const weekStart = tehranDayRange(startDate).start;
+  const weekEnd = tehranDayRange(endDate).end;
+
+  const rows = await scheduleBaseQuery(db).where(
+    or(
+      and(
+        isNotNull(jobStages.plannedStart),
+        isNotNull(jobStages.plannedEnd),
+        lt(jobStages.plannedStart, weekEnd),
+        gt(jobStages.plannedEnd, weekStart),
+      ),
+      and(
+        inArray(jobStages.status, ["in_progress", "paused"]),
+        isNotNull(jobStages.actualStart),
+        lt(jobStages.actualStart, weekEnd),
+        or(isNull(jobStages.actualEnd), gt(jobStages.actualEnd, weekStart)),
+      ),
+    ),
+  );
+  const weekRows = rows as ScheduleRow[];
+
+  const pairs = findConflicts(
+    weekRows.map((row) => ({
+      id: row.stage.id,
+      stationId: row.stage.stationId,
+      status: row.stage.status,
+      plannedStart: row.stage.plannedStart,
+      plannedEnd: row.stage.plannedEnd,
+    })),
+  );
+  const conflictIds = new Map<string, string[]>();
+  for (const [a, b] of pairs) {
+    conflictIds.set(a.id, [...(conflictIds.get(a.id) ?? []), b.id]);
+    conflictIds.set(b.id, [...(conflictIds.get(b.id) ?? []), a.id]);
+  }
+
+  const days: PlannerDay[] = [];
+  const overdueIds = new Set<string>();
+  for (let offset = 0; offset < 7; offset += 1) {
+    const date = addDaysIso(startDate, offset);
+    const { start: dayStart, end: dayEnd } = tehranDayRange(date);
+    const dayRows = weekRows
+      .filter((row) => overlapsDay(row.stage, dayStart, dayEnd, now))
+      .sort((a, b) => {
+        const aTime = (a.stage.plannedStart ?? a.stage.actualStart)?.getTime() ?? 0;
+        const bTime = (b.stage.plannedStart ?? b.stage.actualStart)?.getTime() ?? 0;
+        return aTime - bTime;
+      });
+    for (const row of dayRows) {
+      if (isStageOverdue(row.stage, now)) overdueIds.add(row.stage.id);
+    }
+    days.push({
+      date,
+      weekday: weekdayLabel(date),
+      stages: dayRows.map((row) => toScheduleItem(row, now, conflictIds.get(row.stage.id) ?? [])),
+    });
+  }
+
+  const unscheduledRows = await db
+    .select({
+      stage: jobStages,
+      stationName: productionStations.name,
+      jobId: jobs.id,
+      orderId: orders.id,
+      orderNumber: orders.number,
+      jobDescription: jobs.description,
+      customerName: customers.name,
+      deliveryDate: orders.deliveryDate,
+      assigneeName: assigneeUsers.fullName,
+    })
+    .from(jobStages)
+    .innerJoin(productionStations, eq(jobStages.stationId, productionStations.id))
+    .innerJoin(jobs, eq(jobStages.jobId, jobs.id))
+    .innerJoin(orders, eq(jobs.orderId, orders.id))
+    .innerJoin(customers, eq(orders.customerId, customers.id))
+    .leftJoin(assigneeUsers, eq(jobStages.assigneeId, assigneeUsers.id))
+    .where(
+      and(
+        ne(jobStages.status, "done"),
+        or(isNull(jobStages.plannedStart), isNull(jobStages.plannedEnd)),
+        ne(jobs.status, "delivered"),
+        ne(jobs.status, "cancelled"),
+        ne(orders.status, "delivered"),
+        ne(orders.status, "cancelled"),
+      ),
+    )
+    .orderBy(asc(orders.deliveryDate), asc(jobStages.position));
+
+  const unscheduled: PlannerUnscheduledStage[] = unscheduledRows.map((row) => ({
+    id: row.stage.id,
+    jobId: row.jobId,
+    orderId: row.orderId,
+    orderNumber: row.orderNumber,
+    jobDescription: row.jobDescription,
+    customerName: row.customerName,
+    deliveryDate: row.deliveryDate,
+    name: row.stage.name,
+    stationId: row.stage.stationId,
+    stationName: row.stationName,
+    assigneeName: row.assigneeName,
+    durationMinutes: row.stage.durationMinutes,
+    status: row.stage.status as StageStatus,
+    isOverdue: false,
+  }));
+
+  return {
+    startDate,
+    endDate,
+    days,
+    unscheduled,
+    totalStages: days.reduce((sum, day) => sum + day.stages.length, 0),
+    overdueCount: overdueIds.size,
+  };
 }
 
 /** Dashboard numbers: stages of today, late stages and jobs with a running stage. */

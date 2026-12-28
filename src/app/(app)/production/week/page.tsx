@@ -36,6 +36,9 @@ export default async function ProductionWeekPage({
           <Link className="btn btn-secondary" href={`/production?date=${today}`}>
             نمای امروز
           </Link>
+          <Link className="btn btn-secondary" href={`/production/plan?start=${start}`}>
+            داشبورد برنامه‌ریزی هفته
+          </Link>
           <Link className="btn btn-secondary" href={`/production/week?start=${addDaysIso(start, -7)}`}>
             هفته قبل
           </Link>

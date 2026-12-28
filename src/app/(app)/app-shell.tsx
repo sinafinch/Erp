@@ -26,6 +26,10 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
   }
   if (hasPermission(user.permissions, "production.view")) {
     items.push({ href: "/production", label: "تولید و زمان‌بندی" });
+    items.push({ href: "/production/plan", label: "برنامه‌ریزی هفته" });
+  }
+  if (hasPermission(user.permissions, "production.update_own_stage")) {
+    items.push({ href: "/production/my", label: "ثبت تولید من" });
   }
   if (hasPermission(user.permissions, "inventory.view")) {
     items.push({ href: "/inventory", label: "انبار" });

@@ -47,6 +47,9 @@ export default async function ProductionDayPage({
           <Link className="btn btn-secondary" href="/production/templates">
             الگوهای مسیر
           </Link>
+          <Link className="btn btn-secondary" href={`/production/plan?start=${date}`}>
+            داشبورد برنامه‌ریزی هفته
+          </Link>
           <Link className="btn btn-primary" href={`/production/week?start=${date}`}>
             نمای هفتگی
           </Link>

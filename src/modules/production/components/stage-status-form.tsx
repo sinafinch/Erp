@@ -66,7 +66,7 @@ export function StageStatusForm({
         </SubmitButton>
       </div>
       <details className="stage-worklog">
-        <summary>اطلاعات کار: چاپ، ضایعات، ساعت</summary>
+        <summary>اطلاعات کار: تولید، ضایعات، ساعت</summary>
         <div className="stage-worklog-grid">
           <label className="field">
             <span>شروع واقعی</span>
@@ -77,7 +77,7 @@ export function StageStatusForm({
             <input className="input input-small" type="datetime-local" name="actualEnd" defaultValue={actualEnd} />
           </label>
           <label className="field">
-            <span>تعداد چاپ</span>
+            <span>تعداد تولید</span>
             <input
               className="input input-small"
               type="text"
