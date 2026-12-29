@@ -784,3 +784,41 @@ describe("CSV export", () => {
     expect(outOnly).not.toContain("انبار سالن چاپ");
   });
 });
+
+
+// ---------- multi-row (batch) transaction entry ----------
+
+describe("batch transaction entry", () => {
+  it("saves all rows together and rolls back everything when one row fails", async () => {
+    const before = await itemStock(mainWarehouse, paperId);
+    const saved = await svc.createTransactionsBatch(db, admin, [
+      txRaw({ type: "in", quantity: "25", note: "سطر اول دسته" }),
+      txRaw({ type: "out", quantity: "5", note: "سطر دوم دسته" }),
+    ]);
+    expect(saved.count).toBe(2);
+    expect(saved.itemIds).toEqual([paperId]);
+    expect(await itemStock(mainWarehouse, paperId)).toBe(before + 20);
+
+    await expectAppError(svc.createTransactionsBatch(db, admin, []), "حداقل یک سطر");
+    await expectAppError(
+      svc.createTransactionsBatch(db, admin, [
+        txRaw({ type: "in", quantity: "10", note: "سطر سالم" }),
+        txRaw({ type: "out", quantity: "999999", note: "سطر خراب" }),
+      ]),
+      "سطر ۲",
+    );
+    // The first row was rolled back too.
+    expect(await itemStock(mainWarehouse, paperId)).toBe(before + 20);
+
+    // An issuer without inventory.manage may only record out rows.
+    await expectAppError(
+      svc.createTransactionsBatch(db, issuer, [
+        txRaw({ type: "out", quantity: "1" }),
+        txRaw({ type: "in", quantity: "1" }),
+      ]),
+      "سطر ۲",
+    );
+    await svc.createTransactionsBatch(db, issuer, [txRaw({ type: "out", quantity: "1" })]);
+    expect(await itemStock(mainWarehouse, paperId)).toBe(before + 19);
+  });
+});

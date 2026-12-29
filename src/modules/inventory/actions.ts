@@ -28,6 +28,7 @@ function revalidateInventory(itemId?: string): void {
   revalidatePath("/inventory/items/[id]", "page");
   revalidatePath("/inventory/warehouses");
   revalidatePath("/inventory/new");
+  revalidatePath("/inventory/new/batch");
   revalidatePath("/catalog");
   revalidatePath("/catalog/[id]", "page");
   revalidatePath("/");
@@ -146,4 +147,43 @@ export async function reverseTransactionAction(
   } catch (error) {
     return fail(error);
   }
+}
+
+
+/** Records several rows of the batch page in one transaction. All rows are saved or none. */
+export async function createTransactionsBatchAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const actor = await actorForAny(["inventory.manage", "inventory.issue"]);
+  if ("error" in actor) return actor;
+
+  const items = formData.getAll("itemId").map((value) => String(value ?? ""));
+  const warehouses = formData.getAll("warehouseId").map((value) => String(value ?? ""));
+  const types = formData.getAll("type").map((value) => String(value ?? ""));
+  const quantities = formData.getAll("quantity").map((value) => String(value ?? ""));
+  const counted = formData.getAll("countedQuantity").map((value) => String(value ?? ""));
+  const notes = formData.getAll("note").map((value) => String(value ?? ""));
+  const occurredOn = text(formData, "occurredOn");
+
+  let count: number;
+  try {
+    const db = await getDb();
+    const rows = items.map((itemId, index) => ({
+      itemId,
+      warehouseId: warehouses[index] ?? "",
+      type: types[index] ?? "",
+      quantity: types[index] === "adjust" ? "" : (quantities[index] ?? ""),
+      countedQuantity: types[index] === "adjust" ? (counted[index] ?? "") : "",
+      occurredOn,
+      note: notes[index] ?? "",
+    }));
+    const result = await service.createTransactionsBatch(db, actor.user, rows);
+    count = result.count;
+    revalidateInventory();
+    for (const itemId of result.itemIds) revalidatePath(`/inventory/items/${itemId}`);
+  } catch (error) {
+    return fail(error);
+  }
+  redirect(`/inventory/new/batch?done=${count}`);
 }

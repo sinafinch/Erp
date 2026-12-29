@@ -18,6 +18,8 @@ type Props = {
   jobQuantity: number;
   stations: Array<{ id: string; name: string; isActive?: boolean }>;
   users: Option[];
+  /** Tracked catalog items that can be issued as the paper of the stage. */
+  paperItems: Array<{ id: string; name: string; code?: string }>;
   defaults?: {
     name: string;
     stationId: string;
@@ -28,6 +30,7 @@ type Props = {
     plannedStart: string;
     plannedEnd: string;
     paper: string;
+    paperItemId?: string;
     inkCode: string;
     actualStart: string;
     actualEnd: string;
@@ -54,7 +57,16 @@ function digitsToNumber(text: string): number {
  * The duration is suggested from the job quantity, the setup time and the
  * minutes per 1000 units; the manager can overwrite it by hand.
  */
-export function StageForm({ mode, jobId, stageId = "", jobQuantity, stations, users, defaults }: Props) {
+export function StageForm({
+  mode,
+  jobId,
+  stageId = "",
+  jobQuantity,
+  stations,
+  users,
+  paperItems,
+  defaults,
+}: Props) {
   const router = useRouter();
   const [setupMinutes, setSetupMinutes] = useState(defaults?.setupMinutes ?? DEFAULT_SETUP);
   const [minutesPer1000, setMinutesPer1000] = useState(defaults?.minutesPer1000 ?? DEFAULT_PER_1000);
@@ -209,6 +221,21 @@ export function StageForm({ mode, jobId, stageId = "", jobQuantity, stations, us
             defaultValue={defaults?.paper ?? ""}
             placeholder="مثلاً گلاسه ۳۰۰ گرم"
           />
+        </label>
+        <label className="field">
+          <span>کاغذ از انبار (اختیاری)</span>
+          <select className="input" name="paperItemId" defaultValue={defaults?.paperItemId ?? ""}>
+            <option value="">بدون برداشت خودکار</option>
+            {paperItems.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+                {item.code ? ` (${item.code})` : ""}
+              </option>
+            ))}
+          </select>
+          <span className="muted small">
+            وقتی این مرحله شروع شود، کاغذ به اندازه‌ی تیراژ، ابعاد و ۵٪ ضایعات از انبار خارج می‌شود.
+          </span>
         </label>
         <label className="field">
           <span>کد مرکب (اختیاری)</span>

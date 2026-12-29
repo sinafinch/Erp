@@ -38,6 +38,7 @@ function stageRaw(formData: FormData): StageFormRaw {
     setupMinutes: text(formData, "setupMinutes"),
     minutesPer1000: text(formData, "minutesPer1000"),
     paper: text(formData, "paper"),
+    paperItemId: text(formData, "paperItemId"),
     inkCode: text(formData, "inkCode"),
     printedQuantity: text(formData, "printedQuantity"),
     wasteQuantity: text(formData, "wasteQuantity"),
@@ -53,6 +54,8 @@ function revalidateProduction(jobId?: string): void {
   revalidatePath("/production/my");
   revalidatePath("/production/stages/[id]", "page");
   revalidatePath("/jobs");
+  revalidatePath("/inventory");
+  revalidatePath("/inventory/transactions");
   revalidatePath("/");
   if (jobId) {
     revalidatePath(`/jobs/${jobId}/production`);
@@ -372,10 +375,14 @@ async function changeStageStatusAs(
     });
     revalidateProduction(result.jobId);
     const next = result.nextSuggestion;
+    const paper = result.paperConsumption
+      ? ` کاغذ «${result.paperConsumption.itemName}»: ${toPersianDigits(result.paperConsumption.quantity)} از انبار «${result.paperConsumption.warehouseName}» خارج شد.`
+      : "";
     return {
-      success: next
-        ? `وضعیت مرحله به «${stageStatusLabel(result.stageStatus)}» تغییر کرد. زمان برنامه‌ریزی‌شده مرحله «${next.name}» از پایان واقعی این مرحله به‌روز شد: ${formatTimeRange(next.plannedStart, next.plannedEnd)}.`
-        : `وضعیت مرحله به «${stageStatusLabel(result.stageStatus)}» تغییر کرد.`,
+      success:
+        (next
+          ? `وضعیت مرحله به «${stageStatusLabel(result.stageStatus)}» تغییر کرد. زمان برنامه‌ریزی‌شده مرحله «${next.name}» از پایان واقعی این مرحله به‌روز شد: ${formatTimeRange(next.plannedStart, next.plannedEnd)}.`
+          : `وضعیت مرحله به «${stageStatusLabel(result.stageStatus)}» تغییر کرد.`) + paper,
     };
   } catch (error) {
     return fail(error);

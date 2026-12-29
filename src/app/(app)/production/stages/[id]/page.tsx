@@ -5,6 +5,7 @@ import { getDb } from "@/db/client";
 import { requirePermission } from "@/modules/auth/guard";
 import { StageForm } from "@/modules/production/components/stage-form";
 import { dateToTehranLocal } from "@/modules/production/schedule";
+import { listTrackedItems } from "@/modules/inventory/service";
 import { getStageForEdit, listStations } from "@/modules/production/service";
 import { listActiveUsers } from "@/modules/orders/service";
 import { stageStatusBadgeClass } from "@/modules/production/format";
@@ -19,9 +20,10 @@ export default async function EditStagePage({ params }: { params: Promise<{ id: 
   const data = await getStageForEdit(db, id);
   if (!data) notFound();
 
-  const [stations, users] = await Promise.all([
+  const [stations, users, paperItems] = await Promise.all([
     listStations(db, { includeInactive: true }),
     listActiveUsers(db),
+    listTrackedItems(db),
   ]);
 
   return (
@@ -61,6 +63,7 @@ export default async function EditStagePage({ params }: { params: Promise<{ id: 
             jobQuantity={data.jobQuantity}
             stations={stations}
             users={users.map((user) => ({ id: user.id, name: user.fullName }))}
+            paperItems={paperItems.map((item) => ({ id: item.id, name: item.name, code: item.code }))}
             defaults={{
               name: data.stage.name,
               stationId: data.stage.stationId,
@@ -71,6 +74,7 @@ export default async function EditStagePage({ params }: { params: Promise<{ id: 
               plannedStart: dateToTehranLocal(data.stage.plannedStart),
               plannedEnd: dateToTehranLocal(data.stage.plannedEnd),
               paper: data.stage.paper ?? "",
+              paperItemId: data.stage.paperItemId ?? "",
               inkCode: data.stage.inkCode ?? "",
               actualStart: dateToTehranLocal(data.stage.actualStart),
               actualEnd: dateToTehranLocal(data.stage.actualEnd),

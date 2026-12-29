@@ -1,5 +1,6 @@
 import { boolean, index, integer, numeric, pgTable, timestamp, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
 import { users } from "../auth/schema";
+import { catalogItems } from "../catalog/schema";
 import { jobs } from "../orders/schema";
 
 /**
@@ -85,6 +86,8 @@ export const jobStages = pgTable(
     printedQuantity: numeric("printed_quantity", { precision: 14, scale: 3, mode: "number" }),
     wasteQuantity: numeric("waste_quantity", { precision: 14, scale: 3, mode: "number" }),
     paper: varchar("paper", { length: 200 }),
+    /** Catalog item (tracked paper) issued from the warehouse when the stage starts. */
+    paperItemId: uuid("paper_item_id").references(() => catalogItems.id, { onDelete: "set null" }),
     inkCode: varchar("ink_code", { length: 100 }),
     plannedStart: timestamp("planned_start", { withTimezone: true }),
     plannedEnd: timestamp("planned_end", { withTimezone: true }),

@@ -206,6 +206,8 @@ export type StageFormRaw = {
   setupMinutes?: string;
   minutesPer1000?: string;
   paper?: string;
+  /** Tracked catalog item that is issued from the warehouse when the stage starts. */
+  paperItemId?: string;
   inkCode?: string;
   printedQuantity?: string;
   wasteQuantity?: string;
@@ -227,6 +229,7 @@ export type StageData = {
   printedQuantity: number | null;
   wasteQuantity: number | null;
   paper: string | null;
+  paperItemId: string | null;
   inkCode: string | null;
   note: string | null;
 };
@@ -289,6 +292,7 @@ export function validateStageInput(raw: StageFormRaw): StageData {
   if (paper && paper.length > MAX_STAGE_PAPER_LENGTH) {
     throw new AppError(`کاغذ حداکثر ${toPersianDigits(MAX_STAGE_PAPER_LENGTH)} نویسه است.`);
   }
+  const paperItemId = (raw.paperItemId ?? "").trim() || null;
   const inkCode = (raw.inkCode ?? "").trim() || null;
   if (inkCode && inkCode.length > MAX_STAGE_INK_CODE_LENGTH) {
     throw new AppError(`کد مرکب حداکثر ${toPersianDigits(MAX_STAGE_INK_CODE_LENGTH)} نویسه است.`);
@@ -312,6 +316,7 @@ export function validateStageInput(raw: StageFormRaw): StageData {
     printedQuantity,
     wasteQuantity,
     paper,
+    paperItemId,
     inkCode,
     note,
   };

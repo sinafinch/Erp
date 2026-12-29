@@ -332,3 +332,72 @@ export function startOfWeekIso(isoDate: string): string {
   const diff = (dow + 1) % 7; // Saturday → 0, Sunday → 1, … Friday → 6
   return addDaysIso(isoDate, -diff);
 }
+
+// ---------- paper estimate for automatic material issue ----------
+
+/** Default waste added to the paper estimate (percent). */
+export const DEFAULT_PAPER_WASTE_PERCENT = 5;
+
+/** Standard print sizes in centimeters (used when a size is written as a name like «A4»). */
+const NAMED_SIZES_CM: Record<string, [number, number]> = {
+  A3: [29.7, 42],
+  A4: [21, 29.7],
+  A5: [14.8, 21],
+  A6: [10.5, 14.8],
+  B5: [17.6, 25],
+};
+
+/** Parses a size like «70x100», «70*100», «۲۰ در ۳۰» or «A4» into centimeters. */
+export function parseSizeCm(text: string | null | undefined): { w: number; h: number } | null {
+  const raw = (text ?? "")
+    .trim()
+    .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
+    .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+    .toUpperCase();
+  if (!raw) return null;
+  const named = NAMED_SIZES_CM[raw.replace(/\s+/g, "")];
+  if (named) return { w: named[0], h: named[1] };
+  const match = /^(\d+(?:\.\d+)?)\s*(?:X|×|\*|در)\s*(\d+(?:\.\d+)?)$/.exec(raw);
+  if (!match) return null;
+  const w = Number(match[1]);
+  const h = Number(match[2]);
+  if (!(w > 0) || !(h > 0)) return null;
+  return { w, h };
+}
+
+/** How many pieces of printSize fit on one paper sheet (rotation allowed, at least 1). */
+export function piecesPerSheet(
+  paperSize: string | null | undefined,
+  printSize: string | null | undefined,
+): number {
+  const paper = parseSizeCm(paperSize);
+  const item = parseSizeCm(printSize);
+  if (!paper || !item) return 1;
+  const straight = Math.floor(paper.w / item.w) * Math.floor(paper.h / item.h);
+  const rotated = Math.floor(paper.w / item.h) * Math.floor(paper.h / item.w);
+  return Math.max(1, straight, rotated);
+}
+
+export type PaperEstimateInput = {
+  /** Job quantity (تیراژ). */
+  quantity: number;
+  /** Run size in sheets (تعداد برگ) when it is set on the job. */
+  runSize?: number | null;
+  printSize?: string | null;
+  paperSize?: string | null;
+  wastePercent?: number;
+};
+
+/**
+ * Sheets of paper a print run needs: the number of pieces (تیراژ) divided by
+ * how many fit on one sheet, plus waste (5% by default), rounded up to whole sheets.
+ * When the sizes cannot be read, one piece per sheet is assumed.
+ */
+export function estimatePaperSheets(input: PaperEstimateInput): number {
+  const base = input.runSize && input.runSize > 0 ? input.runSize : input.quantity;
+  if (!Number.isFinite(base) || base <= 0) return 0;
+  const pieces = piecesPerSheet(input.paperSize, input.printSize);
+  const sheets = Math.ceil(base / pieces);
+  const waste = Math.max(0, input.wastePercent ?? DEFAULT_PAPER_WASTE_PERCENT);
+  return Math.ceil(sheets * (1 + waste / 100));
+}

@@ -1692,3 +1692,78 @@ describe("purchasing reports and stats", () => {
     expect(cancelled.monthTotal).toBe(before.monthTotal);
   });
 });
+
+
+// ---------- purchase suggestions ----------
+
+describe("purchase suggestions", () => {
+  it("suggests low stock items, turns them into a draft order and stops suggesting after ordering", async () => {
+    const categories = await catalogSvc.listCategories(db);
+    const general = categories.find((category) => category.kind === "general")!;
+    const item = await catalogSvc.createItem(db, { id: admin.id, fullName: admin.fullName }, {
+      name: "کالای پیشنهاد تست",
+      categoryId: general.id,
+      unit: "piece",
+      basePrice: "1500",
+      trackInventory: true,
+      minStock: "20",
+      isActive: true,
+    });
+
+    const findSuggested = async () =>
+      (await svc.getPurchaseSuggestions(db)).find((row) => row.itemId === item.id);
+
+    const first = await findSuggested();
+    expect(first).toMatchObject({
+      itemId: item.id,
+      name: "کالای پیشنهاد تست",
+      stock: 0,
+      minStock: 20,
+      onOrder: 0,
+      suggestedQuantity: 20,
+      lastSupplierId: null,
+    });
+
+    await expectAppError(
+      svc.createPurchaseFromSuggestion(db, operator, {
+        itemId: item.id,
+        supplierId: supA,
+        quantity: "20",
+        unitPrice: "1500",
+      }),
+      "دسترسی ندارید",
+    );
+    await expectAppError(
+      svc.createPurchaseFromSuggestion(db, manager, {
+        itemId: item.id,
+        supplierId: supA,
+        quantity: "",
+        unitPrice: "1500",
+      }),
+      "تعداد",
+    );
+
+    const created = await svc.createPurchaseFromSuggestion(db, manager, {
+      itemId: item.id,
+      supplierId: supA,
+      quantity: "20",
+      unitPrice: "1500",
+      invoiceDate: "2026-12-27",
+    });
+    const detail = await svc.getPurchaseInvoice(db, created.id);
+    expect(detail).toMatchObject({ status: "draft", supplierId: supA });
+    expect(detail!.lines).toHaveLength(1);
+    expect(detail!.lines[0]).toMatchObject({ itemId: item.id, quantity: 20, unitPrice: 1500 });
+    expect(detail!.warehouseId).toBe(mainWarehouse);
+
+    // A draft order does not count as ordered yet; it is remembered as the last purchase.
+    const afterDraft = await findSuggested();
+    expect(afterDraft).toBeTruthy();
+    expect(afterDraft!.onOrder).toBe(0);
+    expect(afterDraft!.lastSupplierId).toBe(supA);
+    expect(afterDraft!.lastUnitPrice).toBe(1500);
+
+    await svc.changePurchaseStatus(db, manager, created.id, "ordered");
+    expect(await findSuggested()).toBeUndefined();
+  });
+});

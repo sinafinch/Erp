@@ -46,6 +46,17 @@ export default async function SettingsPage() {
         واحد پول قیمت‌ها در بخش «کالاها و قیمت‌ها → واحد پول» تنظیم می‌شود.{" "}
         <Link href="/catalog/settings">رفتن به واحد پول</Link>
       </p>
+
+      <section className="card narrow">
+        <h2 className="card-title">پشتیبان‌گیری</h2>
+        <p className="muted small">
+          با اجرای دستور <code dir="ltr">npm run db:backup</code> همه‌ی جدول‌های دیتابیس در یک فایل
+          JSON در پوشه‌ی <code dir="ltr">.data/backups</code> ذخیره می‌شوند (با{" "}
+          <code dir="ltr">BACKUP_DIR</code> جای پوشه عوض می‌شود). فایل‌های چاپ و عکس کارمندان در
+          دیتابیس نیستند؛ پوشه‌ی <code dir="ltr">UPLOAD_DIR</code> را جدا پشتیبان بگیرید یا با{" "}
+          <code dir="ltr">STORAGE_DRIVER=s3</code> آن‌ها را روی ذخیره‌ساز ابری نگه دارید.
+        </p>
+      </section>
     </div>
   );
 }

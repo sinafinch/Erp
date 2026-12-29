@@ -2,7 +2,7 @@ import { and, asc, count, desc, eq, ilike, ne, or, sql, type SQL } from "drizzle
 import { alias } from "drizzle-orm/pg-core";
 import type { Db } from "../../db/client";
 import { toCsv } from "../../lib/csv";
-import { formatJalaliDate, todayIsoDate } from "../../lib/format";
+import { formatJalaliDate, toPersianDigits, todayIsoDate } from "../../lib/format";
 import { AppError } from "../auth/errors";
 import { hasPermission } from "../auth/permissions";
 import { catalogCategories, catalogItems } from "../catalog/schema";
@@ -1007,3 +1007,41 @@ export async function exportTransactionsCsv(
 
 // Keep a reference to `isLowStock` for callers that check a single item outside the list.
 export { isLowStock };
+
+
+// ---------- batch entry (several rows in one page, all or nothing) ----------
+
+/**
+ * Records several transactions at once in one database transaction.
+ * Every row follows the same rules as createTransaction (stock check, permissions);
+ * if one row fails, nothing is saved and the error names the row.
+ */
+export async function createTransactionsBatch(
+  db: Db,
+  actor: InventoryActor,
+  rows: TransactionInputRaw[],
+): Promise<{ count: number; itemIds: string[] }> {
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new AppError("حداقل یک سطر برای ثبت وارد کنید.");
+  }
+  if (rows.length > 100) {
+    throw new AppError("در هر صفحه حداکثر ۱۰۰ گردش می‌شود ثبت کرد.");
+  }
+
+  return db.transaction(async (tx) => {
+    const txDb = tx as unknown as Db;
+    const itemIds: string[] = [];
+    for (let index = 0; index < rows.length; index += 1) {
+      try {
+        const created = await createTransaction(txDb, actor, rows[index]);
+        itemIds.push(created.itemId);
+      } catch (error) {
+        if (error instanceof AppError) {
+          throw new AppError(`سطر ${toPersianDigits(index + 1)}: ${error.message}`);
+        }
+        throw error;
+      }
+    }
+    return { count: rows.length, itemIds: [...new Set(itemIds)] };
+  });
+}

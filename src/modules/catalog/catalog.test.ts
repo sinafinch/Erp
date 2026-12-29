@@ -5,6 +5,7 @@ import { seed } from "@/db/seed";
 import { AppError } from "@/modules/auth/errors";
 import { hasPermission, SYSTEM_ROLE_KEYS } from "@/modules/auth/permissions";
 import { getRoleByKey, listUsers } from "@/modules/auth/service";
+import * as importSvc from "@/modules/catalog/import";
 import * as svc from "@/modules/catalog/service";
 import type { Actor } from "@/modules/catalog/service";
 import {
@@ -17,7 +18,7 @@ import {
   unitLabel,
 } from "@/modules/catalog/validation";
 import { getCurrency } from "@/modules/settings/service";
-import { toCsv } from "@/lib/csv";
+import { parseCsv, toCsv } from "@/lib/csv";
 
 let handle: DbHandle;
 let db: Db;
@@ -849,5 +850,101 @@ describe("CSV export and stats", () => {
     expect(stats.activeItems).toBe(all.items.filter((item) => item.isActive).length);
     expect(stats.categories).toBe((await svc.listCategories(db)).length);
     expect(stats.priceLists).toBe((await svc.listPriceLists(db)).length);
+  });
+});
+
+
+// ---------- CSV import ----------
+
+describe("CSV import", () => {
+  it("parses quotes, newlines, CRLF and BOM with parseCsv", () => {
+    const rows = parseCsv('\uFEFFنام,قیمت\r\n"کاغذ ""گلاسه"", A4","1,200"\r\n"دو\r\nخط",300\r\n');
+    expect(rows).toEqual([
+      ["نام", "قیمت"],
+      ['کاغذ "گلاسه", A4', "1,200"],
+      ["دو\r\nخط", "300"],
+    ]);
+  });
+
+  it("previews items without saving, then commits valid rows and updates by code", async () => {
+    const header = "کد,نام,دسته‌بندی,نوع دسته,واحد,قیمت پایه,نوع کاغذ,گراماژ,ابعاد,نوع کار,انبارداری,حداقل موجودی,وضعیت,توضیحات";
+    const rows = [
+      'IMP-001,کاغذ ایمپورت تست,کاغذ,کاغذ,برگ,"12,000",گلاسه,300,70x100,,دارد,50,فعال,یادداشت',
+      "IMP-002,خدمت ایمپورت تست,خدمات چاپ,عمومی,عدد,50000,,,,,ندارد,,فعال,",
+      "IMP-003,دسته ناموجود,دسته‌بندی ساختگی,عمومی,عدد,1000,,,,,ندارد,,فعال,",
+      "IMP-001,کد تکراری در فایل,کاغذ,کاغذ,برگ,1000,,,,,ندارد,,فعال,",
+    ];
+    const csv = [header, ...rows].join("\r\n");
+
+    const preview = await importSvc.previewItemsImport(db, csv);
+    expect(preview).toMatchObject({ totalRows: 4, createCount: 2, updateCount: 0, errorCount: 2 });
+    expect(preview.rows.map((row) => row.action)).toEqual(["create", "create", "error", "error"]);
+    expect(preview.rows[2].messages[0]).toContain("پیدا نشد");
+    expect(preview.rows[3].messages[0]).toContain("دوباره");
+    expect((await svc.listItems(db, { q: "ایمپورت تست" })).items).toHaveLength(0);
+
+    const summary = await importSvc.commitItemsImport(db, admin, csv);
+    expect(summary).toMatchObject({ created: 2, updated: 0, failed: 2 });
+    expect(summary.errors.map((error) => error.line)).toEqual([4, 5]);
+
+    const saved = await svc.listItems(db, { q: "کاغذ ایمپورت تست" });
+    expect(saved.items).toHaveLength(1);
+    const paper = await svc.getItem(db, saved.items[0].id);
+    expect(paper).toMatchObject({
+      code: "IMP-001",
+      basePrice: 12000,
+      trackInventory: true,
+      minStock: 50,
+      paperType: "گلاسه",
+      grammage: 300,
+      paperSize: "70x100",
+    });
+    expect((await svc.listItems(db, { q: "خدمت ایمپورت تست" })).items).toHaveLength(1);
+
+    // Second file: change the price → update; same file again → unchanged.
+    const updateCsv = [
+      "کد,نام,دسته‌بندی,واحد,قیمت پایه,انبارداری,حداقل موجودی,وضعیت",
+      "IMP-001,کاغذ ایمپورت تست,کاغذ,برگ,13000,دارد,50,فعال",
+    ].join("\n");
+    const updatePreview = await importSvc.previewItemsImport(db, updateCsv);
+    expect(updatePreview).toMatchObject({ totalRows: 1, createCount: 0, updateCount: 1, errorCount: 0 });
+    const updated = await importSvc.commitItemsImport(db, admin, updateCsv);
+    expect(updated).toMatchObject({ created: 0, updated: 1, failed: 0 });
+    expect((await svc.getItem(db, saved.items[0].id))!.basePrice).toBe(13000);
+
+    const again = await importSvc.commitItemsImport(db, admin, updateCsv);
+    expect(again).toMatchObject({ created: 0, updated: 0, failed: 0, unchanged: 1 });
+
+    await expectAppError(importSvc.previewItemsImport(db, ""), "خالی");
+    await expectAppError(importSvc.previewItemsImport(db, "کد,نام\nA1,بدون ستون"), "ستون");
+  });
+
+  it("imports prices into a non-default price list only for known item codes", async () => {
+    const list = await svc.createPriceList(db, { name: "عمده ایمپورت تست", description: "" });
+    const csv = [
+      "کد,نام,قیمت این لیست",
+      "IMP-001,کاغذ ایمپورت تست,15000",
+      "IMP-999,کد ناموجود,9000",
+      "IMP-002,خدمت ایمپورت تست,ابc",
+    ].join("\n");
+    const preview = await importSvc.previewPricesImport(db, list.id, csv);
+    expect(preview).toMatchObject({ listName: "عمده ایمپورت تست", totalRows: 3, validCount: 1, errorCount: 2 });
+    expect(preview.rows[1].messages[0]).toContain("پیدا نشد");
+
+    const summary = await importSvc.commitPricesImport(db, admin, list.id, csv);
+    expect(summary).toMatchObject({ updated: 1, failed: 2, unchanged: 0 });
+
+    const detail = await svc.listPriceListEntries(db, list.id, { pageSize: 100 });
+    const item = await svc.listItems(db, { q: "کاغذ ایمپورت تست" });
+    const price = detail!.items.find((row) => row.itemId === item.items[0].id);
+    expect(price!.overridePrice).toBe(15000);
+    expect(price!.effectivePrice).toBe(15000);
+
+    const again = await importSvc.commitPricesImport(db, admin, list.id, "کد,قیمت\nIMP-001,15000");
+    expect(again).toMatchObject({ updated: 0, failed: 0, unchanged: 1 });
+
+    // Default list prices come from the items import, not this page.
+    const defaultList = (await svc.listPriceLists(db)).find((item) => item.isDefault)!;
+    await expectAppError(importSvc.previewPricesImport(db, defaultList.id, "کد,قیمت\nIMP-001,1"), "اصلی");
   });
 });

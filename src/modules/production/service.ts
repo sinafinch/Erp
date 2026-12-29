@@ -22,11 +22,14 @@ import { AppError } from "../auth/errors";
 import { hasPermission } from "../auth/permissions";
 import { users } from "../auth/schema";
 import { customers } from "../customers/schema";
+import { catalogItems } from "../catalog/schema";
+import { inventoryTransactions, warehouses } from "../inventory/schema";
 import { jobs } from "../orders/schema";
 import { orders } from "../orders/schema";
 import { jobStatusLabel, type JobStatus, type OrderStatus } from "../orders/status";
 import {
   autoScheduleChain,
+  estimatePaperSheets,
   findConflicts,
   formatTehranTime,
   isStageOverdue,
@@ -126,6 +129,8 @@ export type StageItem = {
   printedQuantity: number | null;
   wasteQuantity: number | null;
   paper: string | null;
+  /** Tracked catalog paper item issued from the warehouse when the stage starts. */
+  paperItemId: string | null;
   inkCode: string | null;
   plannedStart: Date | null;
   plannedEnd: Date | null;
@@ -393,6 +398,8 @@ async function loadStageContext(db: Db, stageId: string) {
       deliveryDate: orders.deliveryDate,
       jobDescription: jobs.description,
       jobQuantity: jobs.quantity,
+      jobRunSize: jobs.runSize,
+      jobPrintSize: jobs.printSize,
       jobStatus: jobs.status,
       orderStatus: orders.status,
       cancelledManually: orders.cancelledManually,
@@ -415,10 +422,31 @@ async function loadStageContext(db: Db, stageId: string) {
     deliveryDate: row.deliveryDate,
     jobDescription: row.jobDescription,
     jobQuantity: row.jobQuantity,
+    jobRunSize: row.jobRunSize,
+    jobPrintSize: row.jobPrintSize,
     jobStatus: row.jobStatus as JobStatus,
     orderStatus: row.orderStatus as OrderStatus,
     cancelledManually: row.cancelledManually,
   };
+}
+
+async function resolvePaperItem(
+  db: Db,
+  paperItemId: string | null,
+  currentId?: string | null,
+): Promise<string | null> {
+  if (!paperItemId) return null;
+  if (currentId && paperItemId === currentId) return paperItemId;
+  const [item] = await db
+    .select({ id: catalogItems.id, trackInventory: catalogItems.trackInventory })
+    .from(catalogItems)
+    .where(eq(catalogItems.id, paperItemId))
+    .limit(1);
+  if (!item) throw new AppError("کاغذ انتخاب‌شده در کالاها پیدا نشد.");
+  if (!item.trackInventory) {
+    throw new AppError("کالای انتخاب‌شده برای کاغذ باید در کالاها «انبارداری دارد» باشد.");
+  }
+  return item.id;
 }
 
 /**
@@ -932,6 +960,7 @@ export async function getJobProduction(
       printedQuantity: stage.printedQuantity,
       wasteQuantity: stage.wasteQuantity,
       paper: stage.paper,
+      paperItemId: stage.paperItemId,
       inkCode: stage.inkCode,
       plannedStart: stage.plannedStart,
       plannedEnd: stage.plannedEnd,
@@ -1062,6 +1091,7 @@ export async function addStage(
   const data = validateStageInput(raw);
   await resolveStation(db, data.stationId, false);
   await resolveAssignees(db, [data.assigneeId]);
+  const paperItemId = await resolvePaperItem(db, data.paperItemId);
 
   const [positionRow] = await db
     .select({ max: sql<number>`coalesce(max(${jobStages.position}), 0)` })
@@ -1090,6 +1120,7 @@ export async function addStage(
         printedQuantity: data.printedQuantity,
         wasteQuantity: data.wasteQuantity,
         paper: data.paper,
+        paperItemId,
         inkCode: data.inkCode,
         actualStart: data.actualStart,
         actualEnd: data.actualEnd,
@@ -1130,6 +1161,7 @@ export async function updateStage(
   const data = validateStageInput(raw);
   await resolveStation(db, data.stationId, data.stationId === ctx.stage.stationId);
   await resolveAssignees(db, [data.assigneeId]);
+  const paperItemId = await resolvePaperItem(db, data.paperItemId, ctx.stage.paperItemId);
 
   const conflictMap = await findStageConflicts(
     db,
@@ -1150,6 +1182,7 @@ export async function updateStage(
         printedQuantity: data.printedQuantity,
         wasteQuantity: data.wasteQuantity,
         paper: data.paper,
+        paperItemId,
         inkCode: data.inkCode,
         actualStart: data.actualStart,
         actualEnd: data.actualEnd,
@@ -1250,7 +1283,97 @@ export type StageStatusChangeResult = {
   stageStatus: StageStatus;
   jobId: string;
   nextSuggestion: { stageId: string; name: string; plannedStart: Date; plannedEnd: Date } | null;
+  /** Paper that was issued from the warehouse when this stage started. */
+  paperConsumption: { itemName: string; quantity: number; warehouseName: string } | null;
 };
+
+type PaperConsumption = { itemName: string; quantity: number; warehouseName: string };
+
+/**
+ * Issues the paper of a stage from the warehouse when the stage starts.
+ * The amount is calculated from the job quantity, its sizes and waste (5%).
+ * A stage is issued only once, and only when its paper item is tracked.
+ */
+async function consumePaperForStage(
+  tx: Db,
+  actor: ProductionActor,
+  ctx: Awaited<ReturnType<typeof loadStageContext>>,
+  now: Date,
+): Promise<PaperConsumption | null> {
+  if (!ctx.stage.paperItemId) return null;
+  const [item] = await tx
+    .select({
+      id: catalogItems.id,
+      name: catalogItems.name,
+      trackInventory: catalogItems.trackInventory,
+      paperSize: catalogItems.paperSize,
+    })
+    .from(catalogItems)
+    .where(eq(catalogItems.id, ctx.stage.paperItemId))
+    .limit(1);
+  if (!item || !item.trackInventory) return null;
+
+  const sheets = estimatePaperSheets({
+    quantity: ctx.jobQuantity,
+    runSize: ctx.jobRunSize,
+    printSize: ctx.jobPrintSize,
+    paperSize: item.paperSize,
+  });
+  if (sheets <= 0) return null;
+
+  const [existing] = await tx
+    .select({ id: inventoryTransactions.id })
+    .from(inventoryTransactions)
+    .where(
+      and(
+        eq(inventoryTransactions.jobStageId, ctx.stage.id),
+        eq(inventoryTransactions.type, "out"),
+      ),
+    )
+    .limit(1);
+  if (existing) return null;
+
+  const [warehouse] = await tx
+    .select()
+    .from(warehouses)
+    .where(eq(warehouses.isActive, true))
+    .orderBy(asc(warehouses.name))
+    .limit(1);
+  if (!warehouse) throw new AppError("انبار فعالی برای برداشت کاغذ وجود ندارد.");
+
+  const [stockRow] = await tx
+    .select({ total: sql<string>`coalesce(sum(${inventoryTransactions.quantity}), 0)` })
+    .from(inventoryTransactions)
+    .where(
+      and(
+        eq(inventoryTransactions.itemId, item.id),
+        eq(inventoryTransactions.warehouseId, warehouse.id),
+      ),
+    );
+  const stock = Math.round(Number(stockRow?.total ?? 0) * 1000) / 1000;
+  if (stock < sheets) {
+    throw new AppError(
+      `موجودی کاغذ «${item.name}» در «${warehouse.name}» کافی نیست: موجودی ${toPersianDigits(stock)}، لازم ${toPersianDigits(sheets)}. اول کاغذ را به انبار برسانید یا کاغذ مرحله را عوض کنید.`,
+    );
+  }
+
+  await tx.insert(inventoryTransactions).values({
+    itemId: item.id,
+    warehouseId: warehouse.id,
+    type: "out",
+    quantity: -sheets,
+    countedQuantity: null,
+    occurredOn: todayIsoDate(now),
+    note: `مصرف خودکار کاغذ مرحله «${ctx.stage.name}» — کار «${ctx.jobDescription}»`.slice(0, 500),
+    orderId: ctx.orderId,
+    jobId: ctx.jobId,
+    jobStageId: ctx.stage.id,
+    createdBy: actor.id,
+    createdByName: actor.fullName,
+  });
+
+  return { itemName: item.name, quantity: sheets, warehouseName: warehouse.name };
+}
 
 /**
  * Changes the status of one stage.
@@ -1399,7 +1522,11 @@ export async function changeStageStatus(
 
   let nextSuggestion: StageStatusChangeResult["nextSuggestion"] = null;
 
-  await db.transaction(async (tx) => {
+  const paperConsumption = await db.transaction(async (tx) => {
+    let consumed: PaperConsumption | null = null;
+    if (!sameStatus && status === "in_progress") {
+      consumed = await consumePaperForStage(tx as unknown as Db, actor, ctx, now);
+    }
     await tx.update(jobStages).set(updates).where(eq(jobStages.id, stageId));
     await tx.insert(jobStageHistory).values({
       stageId,
@@ -1447,9 +1574,10 @@ export async function changeStageStatus(
         };
       }
     }
+    return consumed;
   });
 
-  return { stageStatus: status, jobId: ctx.jobId, nextSuggestion };
+  return { stageStatus: status, jobId: ctx.jobId, nextSuggestion, paperConsumption };
 }
 
 export type AutoScheduleResult = {
@@ -1698,6 +1826,7 @@ export type StageEditData = {
     printedQuantity: number | null;
     wasteQuantity: number | null;
     paper: string | null;
+    paperItemId: string | null;
     inkCode: string | null;
     status: StageStatus;
     note: string | null;
@@ -1731,6 +1860,7 @@ export async function getStageForEdit(db: Db, stageId: string): Promise<StageEdi
         printedQuantity: ctx.stage.printedQuantity,
         wasteQuantity: ctx.stage.wasteQuantity,
         paper: ctx.stage.paper,
+        paperItemId: ctx.stage.paperItemId,
         inkCode: ctx.stage.inkCode,
         status: ctx.stage.status as StageStatus,
         note: ctx.stage.note,

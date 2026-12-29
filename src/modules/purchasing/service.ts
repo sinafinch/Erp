@@ -7,8 +7,10 @@ import {
   gte,
   ilike,
   inArray,
+  isNotNull,
   lte,
   ne,
+  notInArray,
   or,
   sql,
   type SQL,
@@ -30,6 +32,9 @@ import { toLatinDigits } from "../customers/validation";
 import * as inventorySvc from "../inventory/service";
 import type { TransactionRow } from "../inventory/service";
 import { inventoryTransactions, warehouses } from "../inventory/schema";
+import { jobs, orders } from "../orders/schema";
+import { estimatePaperSheets } from "../production/schedule";
+import { jobStages } from "../production/schema";
 import { getCurrency, getVatConfig, type Currency } from "../settings/service";
 import { computePurchaseTotals, type Totals } from "./pricing";
 import {
@@ -1409,4 +1414,193 @@ export async function getItemsToBuyReport(db: Db): Promise<ItemToBuyRow[]> {
 export function lineQuantityLabel(quantity: number, unit: string): string {
   const formatter = new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 3 });
   return `${formatter.format(quantity)} ${unitLabel(unit)}`;
+}
+
+
+// ---------- purchase suggestions ----------
+
+export type PurchaseSuggestionRow = {
+  itemId: string;
+  code: string;
+  name: string;
+  unit: UnitKey;
+  stock: number;
+  minStock: number | null;
+  onOrder: number;
+  /** Paper these items need for open jobs (stages that still have to run). */
+  plannedNeed: number;
+  suggestedQuantity: number;
+  basePrice: number;
+  /** Supplier of the last purchase of this item, when there is one. */
+  lastSupplierId: string | null;
+  lastSupplierName: string | null;
+  lastUnitPrice: number | null;
+};
+
+/**
+ * Items that should be bought now: the suggested quantity covers the larger of
+ * (minimum stock, paper needed by open jobs) after subtracting stock and what is
+ * already on order. Open job need comes from the paper item of open stages.
+ */
+export async function getPurchaseSuggestions(db: Db): Promise<PurchaseSuggestionRow[]> {
+  const items = await db
+    .select({
+      id: catalogItems.id,
+      code: catalogItems.code,
+      name: catalogItems.name,
+      unit: catalogItems.unit,
+      basePrice: catalogItems.basePrice,
+      minStock: catalogItems.minStock,
+      paperSize: catalogItems.paperSize,
+    })
+    .from(catalogItems)
+    .where(eq(catalogItems.trackInventory, true))
+    .orderBy(asc(catalogItems.name), asc(catalogItems.code));
+
+  const stockRows = await db
+    .select({
+      itemId: inventoryTransactions.itemId,
+      total: sql<string>`coalesce(sum(${inventoryTransactions.quantity}), 0)`,
+    })
+    .from(inventoryTransactions)
+    .groupBy(inventoryTransactions.itemId);
+
+  const onOrderRows = await db
+    .select({
+      itemId: purchaseInvoiceItems.itemId,
+      total: sql<string>`coalesce(sum(${purchaseInvoiceItems.quantity}), 0)`,
+    })
+    .from(purchaseInvoiceItems)
+    .innerJoin(purchaseInvoices, eq(purchaseInvoiceItems.invoiceId, purchaseInvoices.id))
+    .where(eq(purchaseInvoices.status, "ordered"))
+    .groupBy(purchaseInvoiceItems.itemId);
+
+  const needRows = await db
+    .select({
+      itemId: jobStages.paperItemId,
+      quantity: jobs.quantity,
+      runSize: jobs.runSize,
+      printSize: jobs.printSize,
+    })
+    .from(jobStages)
+    .innerJoin(jobs, eq(jobStages.jobId, jobs.id))
+    .innerJoin(orders, eq(jobs.orderId, orders.id))
+    .where(
+      and(
+        isNotNull(jobStages.paperItemId),
+        ne(jobStages.status, "done"),
+        notInArray(jobs.status, ["delivered", "cancelled"]),
+        notInArray(orders.status, ["delivered", "cancelled"]),
+      ),
+    );
+
+  const purchaseRows = await db
+    .select({
+      itemId: purchaseInvoiceItems.itemId,
+      unitPrice: purchaseInvoiceItems.unitPrice,
+      supplierId: suppliers.id,
+      supplierName: suppliers.name,
+    })
+    .from(purchaseInvoiceItems)
+    .innerJoin(purchaseInvoices, eq(purchaseInvoiceItems.invoiceId, purchaseInvoices.id))
+    .innerJoin(suppliers, eq(purchaseInvoices.supplierId, suppliers.id))
+    .where(ne(purchaseInvoices.status, "cancelled"))
+    .orderBy(desc(purchaseInvoices.invoiceDate), desc(purchaseInvoices.createdAt));
+
+  const round3 = (value: number) => Math.round(value * 1000) / 1000;
+  const rows: PurchaseSuggestionRow[] = [];
+
+  for (const item of items) {
+    const stock = round3(Number(stockRows.find((row) => row.itemId === item.id)?.total ?? 0));
+    const onOrder = round3(Number(onOrderRows.find((row) => row.itemId === item.id)?.total ?? 0));
+    let plannedNeed = 0;
+    for (const need of needRows) {
+      if (need.itemId !== item.id) continue;
+      plannedNeed += estimatePaperSheets({
+        quantity: need.quantity,
+        runSize: need.runSize,
+        printSize: need.printSize,
+        paperSize: item.paperSize,
+      });
+    }
+    plannedNeed = round3(plannedNeed);
+    const target = Math.max(item.minStock ?? 0, plannedNeed);
+    const suggestedQuantity = round3(target - stock - onOrder);
+    if (suggestedQuantity <= 0) continue;
+
+    const last = purchaseRows.find((row) => row.itemId === item.id);
+    rows.push({
+      itemId: item.id,
+      code: item.code,
+      name: item.name,
+      unit: item.unit as UnitKey,
+      stock,
+      minStock: item.minStock,
+      onOrder,
+      plannedNeed,
+      suggestedQuantity,
+      basePrice: item.basePrice,
+      lastSupplierId: last?.supplierId ?? null,
+      lastSupplierName: last?.supplierName ?? null,
+      lastUnitPrice: last?.unitPrice ?? null,
+    });
+  }
+
+  return rows.sort(
+    (a, b) => b.suggestedQuantity - a.suggestedQuantity || a.name.localeCompare(b.name, "fa"),
+  );
+}
+
+export type SuggestedPurchaseInput = {
+  itemId: string;
+  supplierId: string;
+  quantity: string;
+  unitPrice: string;
+  invoiceDate?: string;
+};
+
+/**
+ * Turns one purchase suggestion into a draft purchase invoice for the chosen
+ * supplier, with the default active warehouse. The user then opens the invoice
+ * to check it and move it to «سفارش خرید».
+ */
+export async function createPurchaseFromSuggestion(
+  db: Db,
+  actor: PurchasingActor,
+  raw: SuggestedPurchaseInput,
+): Promise<{ id: string; number: string }> {
+  assertManage(actor);
+  const itemId = (raw.itemId ?? "").trim();
+  if (!itemId) throw new AppError("کالای پیشنهادی پیدا نشد.");
+  const [item] = await db
+    .select({ id: catalogItems.id, name: catalogItems.name })
+    .from(catalogItems)
+    .where(eq(catalogItems.id, itemId))
+    .limit(1);
+  if (!item) throw new AppError("کالای پیشنهادی پیدا نشد.");
+
+  const warehouses = (await inventorySvc.listWarehouseOptions(db)).filter((w) => w.isActive);
+  if (warehouses.length === 0) throw new AppError("انبار فعالی وجود ندارد. اول یک انبار را فعال کنید.");
+
+  const invoiceDate = (raw.invoiceDate ?? "").trim() || todayIsoDate();
+  return createPurchaseInvoice(db, actor, {
+    supplierId: raw.supplierId ?? "",
+    supplierInvoiceNumber: "",
+    invoiceDate,
+    warehouseId: warehouses[0].id,
+    notes: "پیشنهاد خرید خودکار از فهرست کالاهای لازم",
+    discountAmount: "0",
+    taxRate: "",
+    lines: [
+      {
+        id: "",
+        itemId: item.id,
+        description: item.name,
+        quantity: raw.quantity ?? "",
+        unitPrice: raw.unitPrice ?? "",
+        discountPercent: "0",
+        warehouseId: "",
+      },
+    ],
+  });
 }

@@ -6,6 +6,7 @@ import { formatDateTime, formatJalaliDate, toPersianDigits } from "@/lib/format"
 import { requirePermission } from "@/modules/auth/guard";
 import { hasPermission } from "@/modules/auth/permissions";
 import { jobStatusBadgeClass } from "@/modules/orders/format";
+import { listTrackedItems } from "@/modules/inventory/service";
 import { listActiveUsers } from "@/modules/orders/service";
 import { jobStatusLabel } from "@/modules/orders/status";
 import { ApplyTemplateForm } from "@/modules/production/components/apply-template-form";
@@ -37,13 +38,14 @@ export default async function JobProductionPage({ params }: { params: Promise<{ 
   if (!detail) notFound();
 
   const editable = canManage && !detail.isClosed;
-  const [templates, stations, users] = editable
+  const [templates, stations, users, paperItems] = editable
     ? await Promise.all([
         listTemplates(db),
         listStations(db),
         listActiveUsers(db),
+        listTrackedItems(db),
       ])
-    : [[], [], []];
+    : [[], [], [], []];
 
   const hasRemaining = detail.stages.some((stage) => stage.status !== "done");
 
@@ -317,6 +319,7 @@ export default async function JobProductionPage({ params }: { params: Promise<{ 
               isActive: station.isActive,
             }))}
             users={users.map((user) => ({ id: user.id, name: user.fullName }))}
+            paperItems={paperItems.map((item) => ({ id: item.id, name: item.name, code: item.code }))}
           />
         </section>
       )}

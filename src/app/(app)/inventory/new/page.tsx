@@ -103,7 +103,10 @@ export default async function NewTransactionPage({
             today={todayIsoDate()}
           />
           <p className="muted small">
-            ثبت سریع چند گردش در یک صفحه هنوز ساخته نشده؛ فعلاً هر بار یک گردش ثبت می‌شود.
+            چند سطر را با هم می‌خواهید ثبت کنید؟{" "}
+            <Link className="link" href="/inventory/new/batch">
+              ثبت چند گردش در یک صفحه
+            </Link>
           </p>
         </section>
       )}

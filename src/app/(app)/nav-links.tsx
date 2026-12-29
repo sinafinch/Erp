@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { toPersianDigits } from "@/lib/format";
 
-export type NavItem = { href: string; label: string };
-
+export type NavItem = { href: string; label: string; badge?: number };
 export function NavLinks({ items }: { items: NavItem[] }) {
   const pathname = usePathname();
 
@@ -23,6 +23,7 @@ export function NavLinks({ items }: { items: NavItem[] }) {
             aria-current={active ? "page" : undefined}
           >
             {item.label}
+            {item.badge ? <span className="nav-badge">{toPersianDigits(item.badge)}</span> : null}
           </Link>
         );
       })}

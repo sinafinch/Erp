@@ -11,7 +11,12 @@ import { createUser, getRoleByKey, listUsers } from "@/modules/auth/service";
 import { customers } from "@/modules/customers/schema";
 import * as orderSvc from "@/modules/orders/service";
 import type { OrderActor } from "@/modules/orders/service";
-import { createLocalStorage, type StorageDriver } from "./storage";
+import {
+  createLocalStorage,
+  createS3Storage,
+  StorageObjectNotFoundError,
+  type StorageDriver,
+} from "./storage";
 import * as svc from "./service";
 import type { FileActor } from "./service";
 import {
@@ -812,5 +817,124 @@ describe("ready_print warning without an approved file", () => {
     const job2 = order.jobs.find((job) => job.id === job2Id)!;
     expect(job2.history[0].note).toBe("دوباره");
     expect(job2.history[0].note).not.toContain("بدون فایل تأییدشده");
+  });
+});
+
+
+// ---------- public proof review link + S3-compatible storage ----------
+
+describe("public proof review link", () => {
+  it("lets the customer approve or reject a sent sample through a public link", async () => {
+    const first = await createJob("کار لینک تأیید آنلاین");
+    await upload(admin, first.jobId, "proof.pdf", PDF_V1);
+    // No link before the sample is sent to the customer.
+    await expectAppError(svc.createProofReviewLink(db, admin, first.jobId), "اول نمونه");
+    await svc.sendProof(db, admin, first.jobId, "لطفاً بررسی کنید");
+    await expectAppError(svc.createProofReviewLink(db, operator, first.jobId), "دسترسی ندارید");
+
+    const link = await svc.createProofReviewLink(db, admin, first.jobId);
+    expect(link.token).toMatch(/^[a-f0-9]{48}$/);
+
+    const view = (await svc.getPublicProof(db, link.token))!;
+    expect(view.jobDescription).toBe("کار لینک تأیید آنلاین");
+    expect(view.status).toBe("sent");
+    expect(view.canRespond).toBe(true);
+    expect(view.files).toHaveLength(1);
+    expect(view.files[0]).toMatchObject({ fileName: "proof.pdf", version: 1 });
+
+    const file = await svc.getPublicProofFile(db, link.token, view.files[0].versionId, storage);
+    expect(file.data.length).toBe(PDF_V1.length);
+    await expectAppError(
+      svc.getPublicProofFile(db, "0".repeat(48), view.files[0].versionId, storage),
+      "معتبر نیست",
+    );
+
+    await svc.publicApproveProof(db, link.token, "تأیید شد");
+    const approved = (await svc.getPublicProof(db, link.token))!;
+    expect(approved.status).toBe("approved");
+    expect(approved.canRespond).toBe(false);
+    expect(approved.note).toBe("تأیید شد");
+    await expectAppError(svc.publicApproveProof(db, link.token, ""), "منتظر پاسخ");
+
+    // Reject path on another job, with a required note.
+    const second = await createJob("کار رد لینک آنلاین");
+    await upload(admin, second.jobId, "proof.pdf", PDF_V2);
+    await svc.sendProof(db, admin, second.jobId, "");
+    const rejectLink = await svc.createProofReviewLink(db, admin, second.jobId);
+    await expectAppError(svc.publicRejectProof(db, rejectLink.token, ""), "یادداشت رد نمونه");
+    const rejected = await svc.publicRejectProof(db, rejectLink.token, "رنگ فرق دارد");
+    expect(rejected.resetJobStatus).toBe(false);
+    const detail = (await svc.getJobFilesDetail(db, second.jobId))!;
+    expect(detail.proof.status).toBe("pending");
+    expect(
+      detail.proof.history.some(
+        (entry) =>
+          entry.toStatus === "rejected" &&
+          entry.changedByName === "مشتری (لینک تأیید آنلاین)" &&
+          entry.note === "رنگ فرق دارد",
+      ),
+    ).toBe(true);
+  });
+
+  it("revokes old links, expires links and rejects unknown tokens", async () => {
+    const created = await createJob("کار انقضای لینک");
+    await upload(admin, created.jobId, "proof.pdf", PDF_V3);
+    await svc.sendProof(db, admin, created.jobId, "");
+
+    const first = await svc.createProofReviewLink(db, admin, created.jobId);
+    const second = await svc.createProofReviewLink(db, admin, created.jobId);
+    expect(await svc.getPublicProof(db, first.token)).toBeNull();
+    expect(await svc.getPublicProof(db, second.token)).not.toBeNull();
+    await expectAppError(svc.publicApproveProof(db, first.token, ""), "معتبر نیست");
+
+    const later = new Date(Date.now() + 20 * 24 * 60 * 60 * 1000);
+    expect(await svc.getPublicProof(db, second.token, later)).toBeNull();
+    await expectAppError(svc.publicApproveProof(db, second.token, "", later), "معتبر نیست");
+
+    expect(await svc.getPublicProof(db, "not-a-token")).toBeNull();
+  });
+});
+
+describe("S3-compatible storage driver", () => {
+  it("signs requests with SigV4 and maps 404 to not found", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const okFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), init: init ?? {} });
+      return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
+    }) as typeof fetch;
+    const s3 = createS3Storage({
+      endpoint: "https://acc.r2.cloudflarestorage.com/",
+      bucket: "erp-files",
+      accessKeyId: "AKID",
+      secretAccessKey: "SECRET",
+      region: "auto",
+      fetchImpl: okFetch,
+    });
+
+    await s3.put("ab_1", new Uint8Array([9, 9]), "application/pdf");
+    expect(calls[0].url).toBe("https://acc.r2.cloudflarestorage.com/erp-files/ab_1");
+    expect(calls[0].init.method).toBe("PUT");
+    const headers = calls[0].init.headers as Record<string, string>;
+    expect(headers.authorization).toMatch(/^AWS4-HMAC-SHA256 Credential=AKID\/\d{8}\/auto\/s3\/aws4_request, SignedHeaders=/);
+    expect(headers.authorization).toContain("Signature=");
+    expect(headers["x-amz-content-sha256"]).toMatch(/^[a-f0-9]{64}$/);
+    expect(headers["content-type"]).toBe("application/pdf");
+    expect(headers.host).toBe("acc.r2.cloudflarestorage.com");
+
+    const bytes = await s3.get("ab_1");
+    expect(Array.from(bytes)).toEqual([1, 2, 3]);
+    expect(calls[1].init.method).toBe("GET");
+
+    const notFound = (async () => new Response(null, { status: 404 })) as typeof fetch;
+    const missing = createS3Storage({
+      endpoint: "https://s3.example.test",
+      bucket: "b",
+      accessKeyId: "k",
+      secretAccessKey: "s",
+      fetchImpl: notFound,
+    });
+    await expect(missing.get("x")).rejects.toBeInstanceOf(StorageObjectNotFoundError);
+    await missing.delete("x"); // deleting a missing object is not an error
+    await expect(s3.put("bad/../key", new Uint8Array([1]), "text/plain")).rejects.toThrow("Invalid storage key");
   });
 });

@@ -2529,3 +2529,32 @@ tr.low-row {
   flex: 1;
   margin: 0;
 }
+
+/* Public customer proof page (no sidebar, no sign-in) */
+.public-proof {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 24px 16px 48px;
+}
+.proof-image {
+  display: block;
+  max-width: 100%;
+  max-height: 520px;
+  margin-top: 12px;
+  border-radius: 8px;
+  border: 1px solid #e5e7eb;
+}
+
+/* Inbox badge in the sidebar menu */
+.nav-badge {
+  display: inline-block;
+  min-width: 20px;
+  margin-inline-start: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #dc2626;
+  color: #fff;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+}

@@ -147,7 +147,10 @@ export default async function PurchasingReportsPage({
         <div className="card-head">
           <h2 className="card-title">کالاهایی که باید خرید</h2>
           <span className="muted small">
-            کالاهای انبارداری‌شده‌ای که موجودی‌شان از حداقل کمتر است
+            کالاهای انبارداری‌شده‌ای که موجودی‌شان از حداقل کمتر است ·{" "}
+            <Link className="link" href="/purchasing/suggestions">
+              پیشنهاد خرید با مقدار و تأمین‌کننده
+            </Link>
           </span>
         </div>
         {itemsToBuy.length === 0 ? (

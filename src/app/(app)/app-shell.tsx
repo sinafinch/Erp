@@ -1,11 +1,17 @@
 import type { ReactNode } from "react";
+import { getDb } from "@/db/client";
 import { logoutAction } from "@/modules/auth/actions";
 import { hasPermission } from "@/modules/auth/permissions";
 import type { SessionUser } from "@/modules/auth/service";
+import { getInboxCount } from "@/modules/notifications/service";
 import { NavLinks, type NavItem } from "./nav-links";
 
-export function AppShell({ user, children }: { user: SessionUser; children: ReactNode }) {
-  const items: NavItem[] = [{ href: "/", label: "داشبورد" }];
+export async function AppShell({ user, children }: { user: SessionUser; children: ReactNode }) {
+  const inboxCount = await getInboxCount(await getDb(), user).catch(() => 0);
+  const items: NavItem[] = [
+    { href: "/", label: "داشبورد" },
+    { href: "/notifications", label: "اعلان‌ها", badge: inboxCount },
+  ];
   if (hasPermission(user.permissions, "customers.view")) {
     items.push({ href: "/customers", label: "مشتریان" });
   }

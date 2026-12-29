@@ -8,6 +8,8 @@ import { AppError } from "@/modules/auth/errors";
 import { ALL_PERMISSIONS, hasPermission, SYSTEM_ROLE_KEYS } from "@/modules/auth/permissions";
 import { createUser, getRoleByKey, listUsers } from "@/modules/auth/service";
 import { customers } from "@/modules/customers/schema";
+import * as catalogSvc from "@/modules/catalog/service";
+import * as inventorySvc from "@/modules/inventory/service";
 import * as orderSvc from "@/modules/orders/service";
 import type { OrderActor } from "@/modules/orders/service";
 import { formatDuration, formatTimeRange, stageStatusBadgeClass } from "./format";
@@ -1906,5 +1908,99 @@ describe("weekly planning board and station entry page", () => {
 
     // a second run finds nothing left to schedule
     await expectAppError(svc.autoScheduleUnscheduledStages(db, admin, { now }), "بدون زمان‌بندی وجود ندارد");
+  });
+});
+
+
+// ---------- paper estimate (pure) and automatic paper issue on stage start ----------
+
+describe("paper estimate (pure)", () => {
+  it("parses sizes, counts pieces per sheet and adds waste", async () => {
+    const schedule = await import("./schedule");
+    expect(schedule.parseSizeCm("70x100")).toEqual({ w: 70, h: 100 });
+    expect(schedule.parseSizeCm("۷۰ در ۱۰۰")).toEqual({ w: 70, h: 100 });
+    expect(schedule.parseSizeCm("A4")).toEqual({ w: 21, h: 29.7 });
+    expect(schedule.parseSizeCm("")).toBeNull();
+    expect(schedule.parseSizeCm("خیلی بزرگ")).toBeNull();
+    expect(schedule.piecesPerSheet("70x100", "A4")).toBe(9);
+    expect(schedule.piecesPerSheet("", "A4")).toBe(1);
+    // 1000 تیراژ on A4 from 70x100 sheet: ceil(1000 / 9) = 112 sheets, +5% = 118.
+    expect(
+      schedule.estimatePaperSheets({ quantity: 1000, runSize: 1000, printSize: "A4", paperSize: "70x100" }),
+    ).toBe(118);
+    expect(schedule.estimatePaperSheets({ quantity: 1000 })).toBe(1050);
+    expect(schedule.estimatePaperSheets({ quantity: 0 })).toBe(0);
+  });
+});
+
+describe("automatic paper issue when a stage starts", () => {
+  async function paperItem(name: string, tracked: boolean): Promise<string> {
+    const categories = await catalogSvc.listCategories(db);
+    const paper = categories.find((category) => category.kind === "paper")!;
+    const item = await catalogSvc.createItem(db, { id: admin.id, fullName: admin.fullName }, {
+      name,
+      categoryId: paper.id,
+      unit: "sheet",
+      basePrice: "1200",
+      trackInventory: tracked,
+      minStock: tracked ? "10" : "",
+      isActive: true,
+    });
+    return item.id;
+  }
+
+  it("issues the needed sheets once, records the link and stops the start on low stock", async () => {
+    const itemId = await paperItem("کاغذ خودکار تولید", true);
+    const untrackedId = await paperItem("کاغذ بدون انبار تولید", false);
+    const warehouseId = (await inventorySvc.listWarehouses(db)).find((row) => row.name === "انبار اصلی")!.id;
+    await inventorySvc.createTransaction(db, admin, {
+      itemId,
+      warehouseId,
+      type: "in",
+      quantity: "1500",
+      countedQuantity: "",
+      occurredOn: "2026-12-20",
+      note: "موجودی اولیه تست مصرف کاغذ",
+      orderId: "",
+      jobId: "",
+    });
+
+    const job = await createJob("کار مصرف خودکار کاغذ", undefined, "1000");
+    // A service item that is not tracked cannot be chosen as the stage paper.
+    await expectAppError(
+      svc.addStage(db, admin, job.jobId, stageForm({ name: "مرحله بدون انبار", paperItemId: untrackedId })),
+      "انبارداری",
+    );
+    const created = await svc.addStage(db, admin, job.jobId, stageForm({ name: "چاپ کاغذ", paperItemId: itemId }));
+    const stageId = created.stageId;
+
+    const started = await svc.changeStageStatus(db, admin, stageId, { status: "in_progress", note: "" });
+    // runSize 1000, no sizes known → 1 piece per sheet → 1000 + 5% = 1050 sheets.
+    expect(started.paperConsumption).toMatchObject({ quantity: 1050, warehouseName: "انبار اصلی" });
+    expect(await inventorySvc.getTotalStock(db, itemId)).toBe(1500 - 1050);
+    const outRows = (await inventorySvc.listTransactions(db, { itemId, pageSize: 100 })).rows.filter(
+      (row) => row.type === "out",
+    );
+    expect(outRows).toHaveLength(1);
+    expect(outRows[0].quantity).toBe(-1050);
+    expect(outRows[0].note).toContain("مرحله «چاپ کاغذ»");
+
+    // Pause and start again: no second issue.
+    await svc.changeStageStatus(db, admin, stageId, { status: "paused", note: "" });
+    const restarted = await svc.changeStageStatus(db, admin, stageId, { status: "in_progress", note: "" });
+    expect(restarted.paperConsumption).toBeNull();
+    expect(await inventorySvc.getTotalStock(db, itemId)).toBe(1500 - 1050);
+    await svc.changeStageStatus(db, admin, stageId, { status: "done", note: "" });
+
+    // Too much consumption: the start fails and the stage stays pending.
+    const big = await createJob("کار کاغذ کم", undefined, "5000");
+    const bigStage = await svc.addStage(db, admin, big.jobId, stageForm({ name: "چاپ کم‌موجودی", paperItemId: itemId }));
+    await expectAppError(
+      svc.changeStageStatus(db, admin, bigStage.stageId, { status: "in_progress", note: "" }),
+      "کافی نیست",
+    );
+    const production = await svc.getJobProduction(db, big.jobId);
+    expect(production!.stages.find((row) => row.id === bigStage.stageId)!.status).toBe("pending");
+    expect(await inventorySvc.getTotalStock(db, itemId)).toBe(1500 - 1050);
   });
 });

@@ -81,6 +81,28 @@ export const jobProofStatus = pgTable("job_proof_status", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/**
+ * Public review links sent to the customer for sample approval.
+ * The token is a random secret; the link only works for its job and can be
+ * revoked or expire. The customer opens /proof/<token> without signing in.
+ */
+export const proofReviewLinks = pgTable(
+  "proof_review_links",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    token: varchar("token", { length: 64 }).notNull().unique(),
+    jobId: uuid("job_id")
+      .notNull()
+      .references(() => jobs.id, { onDelete: "cascade" }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdByName: varchar("created_by_name", { length: 120 }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (t) => [index("proof_review_links_job_idx").on(t.jobId)],
+);
+
 /** History of the sample approval cycle of a job, with user, date and note. */
 export const jobProofHistory = pgTable(
   "job_proof_history",

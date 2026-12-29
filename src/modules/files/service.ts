@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { todayIsoDate } from "../../lib/format";
@@ -6,7 +7,7 @@ import { hasPermission } from "../auth/permissions";
 import { customers } from "../customers/schema";
 import { jobs, jobStatusHistory, orders, orderStatusHistory } from "../orders/schema";
 import { deriveOrderStatus, isOverdue } from "../orders/status";
-import { jobFiles, jobFileVersions, jobProofHistory, jobProofStatus } from "./schema";
+import { jobFiles, jobFileVersions, jobProofHistory, jobProofStatus, proofReviewLinks } from "./schema";
 import {
   canApproveProof,
   canRejectProof,
@@ -178,9 +179,17 @@ async function jobHasAnyFile(db: Db, jobId: string): Promise<boolean> {
   return Boolean(row);
 }
 
+type ProofActor = { id: string | null; fullName: string };
+
+/** Name recorded in the proof history when the customer answers through the public link. */
+const CUSTOMER_LINK_ACTOR: ProofActor = { id: null, fullName: "مشتری (لینک تأیید آنلاین)" };
+
+/** How long a public proof review link stays valid. */
+export const PROOF_LINK_TTL_DAYS = 14;
+
 async function saveProofStatus(
   tx: Db,
-  actor: FileActor,
+  actor: ProofActor,
   jobId: string,
   status: ProofStatus,
   note: string | null,
@@ -543,6 +552,15 @@ export async function approveProof(
   rawNote: string,
 ): Promise<void> {
   assertCan(actor, "prepress.approve");
+  await approveProofCore(db, actor, jobId, rawNote);
+}
+
+async function approveProofCore(
+  db: Db,
+  actor: ProofActor,
+  jobId: string,
+  rawNote: string,
+): Promise<void> {
   await requireEditableJob(db, jobId);
   const note = validateProofNote(rawNote, { label: "یادداشت تأیید" });
 
@@ -586,6 +604,15 @@ export async function rejectProof(
   rawNote: string,
 ): Promise<RejectProofResult> {
   assertCan(actor, "prepress.approve");
+  return rejectProofCore(db, actor, jobId, rawNote);
+}
+
+async function rejectProofCore(
+  db: Db,
+  actor: ProofActor,
+  jobId: string,
+  rawNote: string,
+): Promise<RejectProofResult> {
   const context = await requireEditableJob(db, jobId);
   const note = validateProofNote(rawNote, {
     required: true,
@@ -776,3 +803,257 @@ export async function getFileForDownload(
   }
 }
 
+
+// ---------- public proof review link (customer, no sign-in) ----------
+
+export type ProofReviewLinkInfo = {
+  token: string;
+  jobId: string;
+  createdAt: Date;
+  expiresAt: Date | null;
+};
+
+/**
+ * Creates a public link for the customer to approve or reject the sample.
+ * The link only works while the sample is sent to the customer; old links of
+ * the same job are revoked. The token is random and never derived from ids.
+ */
+export async function createProofReviewLink(
+  db: Db,
+  actor: FileActor,
+  jobId: string,
+  now: Date = new Date(),
+): Promise<ProofReviewLinkInfo> {
+  assertCan(actor, "prepress.approve");
+  await requireEditableJob(db, jobId);
+
+  const status = (await getProofRow(db, jobId))?.status ?? "pending";
+  if (status !== "sent") {
+    throw new AppError("اول نمونه را برای مشتری بفرستید، بعد لینک تأیید بسازید.");
+  }
+
+  const token = randomBytes(24).toString("hex");
+  const expiresAt = new Date(now.getTime() + PROOF_LINK_TTL_DAYS * 24 * 60 * 60 * 1000);
+  await db.transaction(async (tx) => {
+    await tx
+      .update(proofReviewLinks)
+      .set({ revokedAt: now })
+      .where(and(eq(proofReviewLinks.jobId, jobId), sql`${proofReviewLinks.revokedAt} is null`));
+    await tx.insert(proofReviewLinks).values({
+      token,
+      jobId,
+      createdBy: actor.id,
+      createdByName: actor.fullName,
+      createdAt: now,
+      expiresAt,
+    });
+  });
+  return { token, jobId, createdAt: now, expiresAt };
+}
+
+/** The current usable link of a job, or null. */
+export async function getActiveProofReviewLink(
+  db: Db,
+  jobId: string,
+  now: Date = new Date(),
+): Promise<ProofReviewLinkInfo | null> {
+  const [row] = await db
+    .select()
+    .from(proofReviewLinks)
+    .where(
+      and(
+        eq(proofReviewLinks.jobId, jobId),
+        sql`${proofReviewLinks.revokedAt} is null`,
+        sql`(${proofReviewLinks.expiresAt} is null or ${proofReviewLinks.expiresAt} > ${now})`,
+      ),
+    )
+    .orderBy(desc(proofReviewLinks.createdAt))
+    .limit(1);
+  if (!row) return null;
+  return { token: row.token, jobId: row.jobId, createdAt: row.createdAt, expiresAt: row.expiresAt };
+}
+
+type ActiveLink = { id: string; jobId: string };
+
+async function findActiveLink(db: Db, token: string, now: Date): Promise<ActiveLink | null> {
+  const clean = (token ?? "").trim();
+  if (!/^[a-f0-9]{32,64}$/.test(clean)) return null;
+  const [row] = await db
+    .select({ id: proofReviewLinks.id, jobId: proofReviewLinks.jobId })
+    .from(proofReviewLinks)
+    .where(
+      and(
+        eq(proofReviewLinks.token, clean),
+        sql`${proofReviewLinks.revokedAt} is null`,
+        sql`(${proofReviewLinks.expiresAt} is null or ${proofReviewLinks.expiresAt} > ${now})`,
+      ),
+    )
+    .limit(1);
+  return row ?? null;
+}
+
+const INVALID_LINK_MESSAGE = "این لینک تأیید معتبر نیست یا منقضی شده است. از چاپخانه لینک تازه بگیرید.";
+
+export type PublicProofFile = {
+  versionId: string;
+  fileName: string;
+  version: number;
+  mimeType: string;
+  sizeBytes: number;
+  kind: string;
+  description: string | null;
+  isImage: boolean;
+};
+
+export type PublicProofView = {
+  jobDescription: string;
+  orderNumber: string;
+  customerName: string;
+  deliveryDate: string;
+  status: ProofStatus;
+  note: string | null;
+  updatedAt: Date | null;
+  files: PublicProofFile[];
+  /** True while the sample waits for the customer's answer. */
+  canRespond: boolean;
+};
+
+/** What the customer sees on the public link. Null when the link is not usable. */
+export async function getPublicProof(
+  db: Db,
+  token: string,
+  now: Date = new Date(),
+): Promise<PublicProofView | null> {
+  const link = await findActiveLink(db, token, now);
+  if (!link) return null;
+  const context = await getJobContext(db, link.jobId);
+  if (!context) return null;
+  const closed =
+    context.cancelledManually ||
+    context.orderStatus === "cancelled" ||
+    context.orderStatus === "delivered" ||
+    context.jobStatus === "delivered" ||
+    context.jobStatus === "cancelled";
+  if (closed) return null;
+
+  const [detailRow] = await db
+    .select({
+      jobDescription: jobs.description,
+      orderNumber: orders.number,
+      customerName: customers.name,
+      deliveryDate: orders.deliveryDate,
+    })
+    .from(jobs)
+    .innerJoin(orders, eq(jobs.orderId, orders.id))
+    .innerJoin(customers, eq(orders.customerId, customers.id))
+    .where(eq(jobs.id, link.jobId))
+    .limit(1);
+  if (!detailRow) return null;
+
+  const versionRows = await db
+    .select({
+      versionId: jobFileVersions.id,
+      fileName: jobFiles.name,
+      version: jobFileVersions.version,
+      mimeType: jobFileVersions.mimeType,
+      sizeBytes: jobFileVersions.sizeBytes,
+      kind: jobFileVersions.kind,
+      description: jobFileVersions.description,
+    })
+    .from(jobFileVersions)
+    .innerJoin(jobFiles, eq(jobFileVersions.fileId, jobFiles.id))
+    .where(eq(jobFiles.jobId, link.jobId))
+    .orderBy(asc(jobFiles.name), asc(jobFileVersions.version));
+
+  // Only the latest version of each file is shown to the customer.
+  const latestByName = new Map<string, (typeof versionRows)[number]>();
+  for (const row of versionRows) latestByName.set(row.fileName, row);
+
+  const proofRow = await getProofRow(db, link.jobId);
+  const status = (proofRow?.status ?? "pending") as ProofStatus;
+
+  return {
+    jobDescription: detailRow.jobDescription,
+    orderNumber: detailRow.orderNumber,
+    customerName: detailRow.customerName,
+    deliveryDate: detailRow.deliveryDate,
+    status,
+    note: proofRow?.note ?? null,
+    updatedAt: proofRow?.updatedAt ?? null,
+    files: [...latestByName.values()].map((row) => ({
+      ...row,
+      isImage: row.mimeType.startsWith("image/"),
+    })),
+    canRespond: status === "sent",
+  };
+}
+
+/** Bytes of one file version of the job behind a valid public link. */
+export async function getPublicProofFile(
+  db: Db,
+  token: string,
+  versionId: string,
+  storage: StorageDriver = getStorage(),
+  now: Date = new Date(),
+): Promise<DownloadPayload> {
+  const link = await findActiveLink(db, token, now);
+  if (!link) throw new AppError(INVALID_LINK_MESSAGE);
+
+  const [row] = await db
+    .select({ version: jobFileVersions })
+    .from(jobFileVersions)
+    .innerJoin(jobFiles, eq(jobFileVersions.fileId, jobFiles.id))
+    .where(and(eq(jobFileVersions.id, versionId), eq(jobFiles.jobId, link.jobId)))
+    .limit(1);
+  if (!row) throw new AppError("فایل پیدا نشد.");
+
+  try {
+    const data = await storage.get(row.version.storageKey);
+    return {
+      data,
+      fileName: row.version.originalName,
+      mimeType: row.version.mimeType,
+      version: row.version.version,
+      sizeBytes: row.version.sizeBytes,
+    };
+  } catch (error) {
+    if (error instanceof StorageObjectNotFoundError) {
+      throw new AppError("فایل روی ذخیره‌ساز پیدا نشد.");
+    }
+    throw error;
+  }
+}
+
+/** Customer approves the sample through the public link. */
+export async function publicApproveProof(
+  db: Db,
+  token: string,
+  rawNote: string,
+  now: Date = new Date(),
+): Promise<void> {
+  const link = await findActiveLink(db, token, now);
+  if (!link) throw new AppError(INVALID_LINK_MESSAGE);
+  const status = (await getProofRow(db, link.jobId))?.status ?? "pending";
+  if (status !== "sent") {
+    throw new AppError("این نمونه در حال حاضر منتظر پاسخ نیست.");
+  }
+  await approveProofCore(db, CUSTOMER_LINK_ACTOR, link.jobId, rawNote);
+}
+
+export type PublicRejectResult = RejectProofResult;
+
+/** Customer rejects the sample through the public link with a required note. */
+export async function publicRejectProof(
+  db: Db,
+  token: string,
+  rawNote: string,
+  now: Date = new Date(),
+): Promise<PublicRejectResult> {
+  const link = await findActiveLink(db, token, now);
+  if (!link) throw new AppError(INVALID_LINK_MESSAGE);
+  const status = (await getProofRow(db, link.jobId))?.status ?? "pending";
+  if (status !== "sent") {
+    throw new AppError("این نمونه در حال حاضر منتظر پاسخ نیست.");
+  }
+  return rejectProofCore(db, CUSTOMER_LINK_ACTOR, link.jobId, rawNote);
+}

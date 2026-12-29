@@ -5,9 +5,17 @@ import { redirect } from "next/navigation";
 import { getDb } from "@/db/client";
 import { actorFor } from "../auth/actor";
 import { AppError } from "../auth/errors";
+import type { ImportSummary, ItemImportPreview, PriceImportPreview } from "./import";
+import * as importService from "./import";
 import * as service from "./service";
 
-export type ActionState = { error?: string; success?: string };
+export type ActionState = {
+  error?: string;
+  success?: string;
+  itemPreview?: ItemImportPreview;
+  pricePreview?: PriceImportPreview;
+  summary?: ImportSummary;
+};
 
 const GENERIC_ERROR = "خطای غیرمنتظره رخ داد. دوباره تلاش کنید.";
 
@@ -276,6 +284,100 @@ export async function setCurrencyAction(
     await service.setCurrency(db, actor.user, text(formData, "currency"));
     revalidateCatalog();
     return { success: "واحد پول ذخیره شد." };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+
+// ---------- CSV import ----------
+
+function revalidateImport(): void {
+  revalidatePath("/catalog");
+  revalidatePath("/catalog/import");
+  revalidatePath("/catalog/prices");
+  revalidatePath("/catalog/prices/[id]", "page");
+  revalidatePath("/catalog/new");
+  revalidatePath("/");
+}
+
+/** Checks an items CSV and shows a preview; nothing is saved. */
+export async function previewItemsImportAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const actor = await actorFor("catalog.manage");
+  if ("error" in actor) return actor;
+  try {
+    const db = await getDb();
+    const itemPreview = await importService.previewItemsImport(db, text(formData, "csvText"));
+    if (itemPreview.totalRows === 0) return { error: "فایل CSV سطر داده ندارد." };
+    return { itemPreview };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/** Saves the valid rows of an items CSV. */
+export async function commitItemsImportAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const actor = await actorFor("catalog.manage");
+  if ("error" in actor) return actor;
+  try {
+    const db = await getDb();
+    const summary = await importService.commitItemsImport(db, actor.user, text(formData, "csvText"));
+    revalidateImport();
+    return {
+      success: `ایمپورت کالاها انجام شد: ${summary.created} کالای جدید، ${summary.updated} کالای به‌روزشده${summary.unchanged > 0 ? `، ${summary.unchanged} بدون تغییر` : ""}${summary.failed > 0 ? `، ${summary.failed} سطر نامعتبر` : ""}.`,
+      summary,
+    };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/** Checks a price list CSV and shows a preview; nothing is saved. */
+export async function previewPricesImportAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const actor = await actorFor("catalog.manage");
+  if ("error" in actor) return actor;
+  try {
+    const db = await getDb();
+    const pricePreview = await importService.previewPricesImport(
+      db,
+      text(formData, "priceListId"),
+      text(formData, "csvText"),
+    );
+    return { pricePreview };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/** Saves the valid rows of a price list CSV. */
+export async function commitPricesImportAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const actor = await actorFor("catalog.manage");
+  if ("error" in actor) return actor;
+  try {
+    const db = await getDb();
+    const summary = await importService.commitPricesImport(
+      db,
+      actor.user,
+      text(formData, "priceListId"),
+      text(formData, "csvText"),
+    );
+    revalidateImport();
+    return {
+      success: `ایمپورت قیمت‌ها انجام شد: ${summary.updated} قیمت ثبت یا عوض شد${summary.unchanged > 0 ? `، ${summary.unchanged} قیمت بدون تغییر` : ""}${summary.failed > 0 ? `، ${summary.failed} سطر نامعتبر` : ""}.`,
+      summary,
+    };
   } catch (error) {
     return fail(error);
   }

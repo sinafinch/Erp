@@ -59,6 +59,9 @@ export const inventoryTransactions = pgTable(
     note: varchar("note", { length: 500 }),
     orderId: uuid("order_id").references(() => orders.id, { onDelete: "set null" }),
     jobId: uuid("job_id").references(() => jobs.id, { onDelete: "set null" }),
+    // Link to the production stage when the row was made automatically (paper use on start).
+    // Plain id to keep the inventory schema free of production imports.
+    jobStageId: uuid("job_stage_id"),
     reversalOfId: uuid("reversal_of_id")
       .unique()
       .references((): AnyPgColumn => inventoryTransactions.id, { onDelete: "set null" }),
@@ -76,6 +79,7 @@ export const inventoryTransactions = pgTable(
     index("inventory_transactions_occurred_idx").on(t.occurredOn),
     index("inventory_transactions_order_idx").on(t.orderId),
     index("inventory_transactions_job_idx").on(t.jobId),
+    index("inventory_transactions_job_stage_idx").on(t.jobStageId),
     index("inventory_transactions_purchase_invoice_idx").on(t.purchaseInvoiceId),
   ],
 );

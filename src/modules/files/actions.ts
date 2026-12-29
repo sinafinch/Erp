@@ -1,12 +1,13 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
 import { getDb } from "@/db/client";
 import { actorFor } from "../auth/actor";
 import { AppError } from "../auth/errors";
 import * as service from "./service";
 
-export type ActionState = { error?: string; success?: string };
+export type ActionState = { error?: string; success?: string; proofLink?: string };
 
 const GENERIC_ERROR = "خطای غیرمنتظره رخ داد. دوباره تلاش کنید.";
 
@@ -105,6 +106,38 @@ export async function rejectProofAction(
       success: result.resetJobStatus
         ? "نمونه رد شد و کار به «در انتظار» برگشت."
         : "نمونه رد شد و کار در انتظار نسخه‌ی جدید است.",
+    };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/** Builds the public base address from the current request headers. */
+async function publicBaseUrl(): Promise<string> {
+  const h = await headers();
+  const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000";
+  const proto =
+    h.get("x-forwarded-proto") ??
+    (host.startsWith("localhost") || host.startsWith("127.") ? "http" : "https");
+  return `${proto}://${host}`;
+}
+
+/** Creates the public link the customer uses to approve or reject the sample. */
+export async function createProofLinkAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const actor = await actorFor("prepress.approve");
+  if ("error" in actor) return actor;
+
+  try {
+    const db = await getDb();
+    const link = await service.createProofReviewLink(db, actor.user, text(formData, "jobId"));
+    revalidateFiles();
+    const base = await publicBaseUrl();
+    return {
+      success: "لینک تأیید ساخته شد. آن را برای مشتری بفرستید.",
+      proofLink: `${base}/proof/${link.token}`,
     };
   } catch (error) {
     return fail(error);

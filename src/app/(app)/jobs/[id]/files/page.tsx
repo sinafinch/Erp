@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getDb } from "@/db/client";
@@ -7,9 +8,10 @@ import { requirePermission } from "@/modules/auth/guard";
 import { hasPermission } from "@/modules/auth/permissions";
 import { ApproveVersionButton } from "@/modules/files/components/approve-version-button";
 import { ProofActions } from "@/modules/files/components/proof-actions";
+import { ProofLinkBox } from "@/modules/files/components/proof-link-box";
 import { UploadFileForm } from "@/modules/files/components/upload-file-form";
 import { proofStatusBadgeClass } from "@/modules/files/format";
-import { getJobFilesDetail } from "@/modules/files/service";
+import { getActiveProofReviewLink, getJobFilesDetail } from "@/modules/files/service";
 import { proofStatusLabel } from "@/modules/files/status";
 import {
   ALLOWED_EXTENSIONS_LABEL,
@@ -33,6 +35,13 @@ export default async function JobFilesPage({ params }: { params: Promise<{ id: s
   const db = await getDb();
   const detail = await getJobFilesDetail(db, id);
   if (!detail) notFound();
+  const proofLink = await getActiveProofReviewLink(db, detail.jobId);
+  const requestHeaders = await headers();
+  const host = requestHeaders.get("x-forwarded-host") ?? requestHeaders.get("host") ?? "localhost:3000";
+  const proto =
+    requestHeaders.get("x-forwarded-proto") ??
+    (host.startsWith("localhost") || host.startsWith("127.") ? "http" : "https");
+  const proofLinkUrl = proofLink ? `${proto}://${host}/proof/${proofLink.token}` : "";
 
   const editable =
     !CLOSED_JOB_STATUSES.includes(detail.jobStatus as JobStatus) &&
@@ -224,6 +233,15 @@ export default async function JobFilesPage({ params }: { params: Promise<{ id: s
               </p>
             )}
           </section>
+
+          {canApprove && editable && detail.proof.status === "sent" && (
+            <section className="card">
+              <div className="card-head">
+                <h2 className="card-title">تأیید آنلاین مشتری</h2>
+              </div>
+              <ProofLinkBox jobId={detail.jobId} existingLink={proofLinkUrl} />
+            </section>
+          )}
 
           <section className="card">
             <div className="card-head">

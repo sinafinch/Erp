@@ -73,6 +73,11 @@ export default async function CatalogPage({
             خروجی CSV
           </a>
           {canManage && (
+            <Link className="btn btn-secondary" href="/catalog/import">
+              ایمپورت CSV
+            </Link>
+          )}
+          {canManage && (
             <Link className="btn btn-primary" href="/catalog/new">
               کالای جدید
             </Link>

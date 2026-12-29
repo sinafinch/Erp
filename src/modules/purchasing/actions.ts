@@ -27,6 +27,7 @@ function revalidatePurchasing(invoiceId?: string, itemIds: string[] = []): void 
   revalidatePath("/purchasing");
   revalidatePath("/purchasing/new");
   revalidatePath("/purchasing/reports");
+  revalidatePath("/purchasing/suggestions");
   revalidatePath("/purchasing/suppliers");
   revalidatePath("/purchasing/suppliers/[id]", "page");
   revalidatePath("/purchasing/[id]", "page");
@@ -169,4 +170,30 @@ export async function changePurchaseStatusAction(
   } catch (error) {
     return fail(error);
   }
+}
+
+
+/** Creates a draft purchase invoice from one row of the purchase suggestions page. */
+export async function createSuggestedPurchaseAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const actor = await actorFor("purchasing.manage");
+  if ("error" in actor) return actor;
+
+  let invoiceId: string;
+  try {
+    const db = await getDb();
+    const created = await service.createPurchaseFromSuggestion(db, actor.user, {
+      itemId: text(formData, "itemId"),
+      supplierId: text(formData, "supplierId"),
+      quantity: text(formData, "quantity"),
+      unitPrice: text(formData, "unitPrice"),
+    });
+    invoiceId = created.id;
+    revalidatePurchasing(invoiceId);
+  } catch (error) {
+    return fail(error);
+  }
+  redirect(`/purchasing/${invoiceId}`);
 }
