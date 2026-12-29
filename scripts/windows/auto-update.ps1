@@ -57,9 +57,9 @@ try {
         exit 0
     }
 
-    $dirty = @(git status --porcelain)
+    $dirty = @(git status --porcelain --untracked-files=no)
     if ($dirty.Count -gt 0) {
-        Write-Log "Local changes found. Pull skipped. Commit or stash these files:"
+        Write-Log "Tracked local changes found. Pull skipped. Commit or stash these files:"
         foreach ($item in $dirty) {
             Write-Log ("  " + $item)
         }
