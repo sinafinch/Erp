@@ -42,11 +42,27 @@ setup.bat D:\erp
 update.bat -pause
 ```
 
+`update.bat` هر آرگومانی را به `auto-update.ps1` پاس می‌دهد. مثلاً:
+
+```bat
+update.bat -NoRestart -pause
+update.bat -RestartCommand "pm2 restart erp" -pause
+```
+
 ## نکته‌ها
 
 - **تغییرات محلی:** فقط تغییر فایل‌های تراک‌شده (فایل‌هایی که گیت دنبال می‌کند) جلوی `git pull` را می‌گیرد. فایل‌های اضافه و تراک‌نشده مثل `.env`، `.data` و فایل‌های موقت جلوی پول را نمی‌گیرند. اگر فایل کدی را دستی عوض کرده باشی، در لاگ می‌نویسد کدام فایل‌ها تغییر کرده‌اند؛ یا کامیت کن یا `git stash` بزن.
 - **SYSTEM یا اکانت کاربر؟** اگر `git`، `node` و `npm` در PATH سیستم باشند (نصب برای همه کاربران)، اجرا با SYSTEM خوب است. اگر با `nvm-windows` در پروفایل کاربر نصب شده‌اند، SYSTEM آن‌ها را پیدا نمی‌کند. در این حالت در Task Scheduler تسک را با اکانت خودت بساز و گزینه «Run whether user is logged on or not» را بزن.
-- **سرور را جای دیگری مدیریت می‌کنی؟** مثلاً با PM2، NSSM یا یک سرویس ویندوز. در این حالت تسک را با `-NoRestart` بساز یا `update.bat` را طوری تنظیم کن که `-NoRestart` را به اسکریپت بدهد، و ری‌استارت را به سرویس/PM2 بسپار.
+- **سرور را جای دیگری مدیریت می‌کنی؟** مثلاً با PM2، NSSM یا یک سرویس ویندوز. در این حالت نباید اسکریپت خودش سرور را روی پورت ری‌استارت کند. `update.bat` آرگومان‌ها را به اسکریپت پاس می‌دهد؛ در Task Scheduler تسک «ChapKhane ERP Auto Update» را باز کن، در تب Actions روی Edit بزن و در کادر Add arguments یکی از این‌ها را بنویس:
+  - `-NoRestart` تا ری‌استارت را خودت یا سرویس/PM2 انجام دهد
+  - `-RestartCommand "pm2 restart erp"` تا بعد از آپدیت این دستور اجرا شود (نام و دستور خودت را بگذار)
+
+  یا تسک را با cmd دوباره بساز (مسیر را با پوشه خودت عوض کن):
+  ```powershell
+  schtasks /Create /TN "ChapKhane ERP Auto Update" /SC HOURLY /MO 5 /TR "\"C:\chapkhane-erp\scripts\windows\update.bat\" -NoRestart" /RU "SYSTEM" /RL HIGHEST /F
+  ```
+
+  همین آرگومان‌ها را می‌توانی به اجرای دستی هم بدهی: `update.bat -NoRestart -pause`
 - **توقف تسک:**
   ```powershell
   schtasks /Delete /TN "ChapKhane ERP Auto Update" /F
