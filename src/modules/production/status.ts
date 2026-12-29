@@ -10,6 +10,9 @@ export const STATION_KINDS = [
   { key: "cutting", label: "برش" },
   { key: "binding", label: "صحافی" },
   { key: "diecut", label: "دایکات" },
+  { key: "uv", label: "یووی" },
+  { key: "letterpress", label: "لترپرس" },
+  { key: "gluing", label: "چسبانی جعبه" },
   { key: "other", label: "سایر" },
 ] as const;
 

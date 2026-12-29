@@ -1,0 +1,1 @@
+INSERT INTO "production_stations" ("name", "kind") VALUES ('برش هایدلبرگ', 'cutting'), ('چاپ منرولند', 'offset'), ('سلفون کشی', 'lamination'), ('یووی', 'uv'), ('بابست', 'diecut'), ('لترپرس', 'letterpress'), ('دایکات', 'diecut'), ('جعبه چسبانی', 'gluing') ON CONFLICT DO NOTHING;
