@@ -5,6 +5,7 @@ import { todayIsoDate } from "../../lib/format";
 import { AppError } from "../auth/errors";
 import { hasPermission } from "../auth/permissions";
 import { customers } from "../customers/schema";
+import { sendProofReadyMessage } from "../notifications/sms";
 import { jobs, jobStatusHistory, orders, orderStatusHistory } from "../orders/schema";
 import { deriveOrderStatus, isOverdue } from "../orders/status";
 import { jobFiles, jobFileVersions, jobProofHistory, jobProofStatus, proofReviewLinks } from "./schema";
@@ -542,6 +543,9 @@ export async function sendProof(
       changedAt: now,
     });
   });
+
+  // Customer message (SMS) for «sample ready»; never breaks sending the proof.
+  await sendProofReadyMessage(db, jobId);
 }
 
 /** Marks the sample as approved by the customer. */

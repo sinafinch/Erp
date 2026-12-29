@@ -47,6 +47,13 @@ export default async function ReportsCenterPage() {
           need: "invoicing.view",
         },
         {
+          title: "بهای تمام‌شده هر کار",
+          description: "کاغذ مصرفی و هزینه ساعتی دستگاه‌ها در برابر مبلغ فروش هر کار؛ کارهای ضررده را نشان می‌دهد.",
+          href: "/reports/job-costing",
+          csv: `/api/reports/export?report=job-costing&${monthQuery}`,
+          need: "invoicing.view",
+        },
+        {
           title: "عملکرد مشتری",
           description: "تعداد سفارش، مبلغ صورت‌حساب، مانده حساب و آخرین سفارش هر مشتری، به ترتیب مبلغ.",
           href: "/reports/customers",
@@ -69,6 +76,12 @@ export default async function ReportsCenterPage() {
           title: "حساب مشتریان",
           description: "مانده هر مشتری، پرداخت‌های اخیر و صورتحساب‌هایش در پرونده مشتری.",
           href: "/customers",
+          need: "invoicing.view",
+        },
+        {
+          title: "چک‌ها و بدهی‌ها",
+          description: "چک‌های دریافتی به ترتیب سررسید (سررسید گذشته، نزدیک، آینده) و صورت‌حساب‌های پرداخت‌نشده‌ی سررسید گذشته.",
+          href: "/invoicing/cheques",
           need: "invoicing.view",
         },
       ],
@@ -98,6 +111,11 @@ export default async function ReportsCenterPage() {
           description: "کارهایی که تاریخ تحویلشان گذشته و تمام نشده‌اند، با تعداد روز تأخیر و مشتری.",
           href: "/reports/overdue-jobs",
           csv: "/api/reports/export?report=overdue-jobs",
+        },
+        {
+          title: "توقف دستگاه‌ها",
+          description: "جمع مدت توقف هر دستگاه و هر دلیل (خرابی، تنظیم، نبود مواد و ...) در بازه، با فهرست توقف‌ها.",
+          href: "/production/downtimes",
         },
       ],
     },

@@ -8,6 +8,7 @@ import { hasPermission } from "@/modules/auth/permissions";
 import { listApprovedFileJobIds } from "@/modules/files/service";
 import { CancelOrderButton } from "@/modules/orders/components/cancel-order-button";
 import { JobStatusForm } from "@/modules/orders/components/job-status-form";
+import { TrackingLinkPanel } from "@/modules/orders/components/tracking-link-panel";
 import {
   formatRunSize,
   jobSpecSummary,
@@ -16,6 +17,7 @@ import {
 } from "@/modules/orders/format";
 import { getInvoiceByOrderId } from "@/modules/invoicing/service";
 import { getOrder } from "@/modules/orders/service";
+import { getActiveOrderTrackingLink } from "@/modules/orders/tracking";
 import {
   jobStatusLabel,
   orderStatusLabel,
@@ -47,6 +49,7 @@ export default async function OrderDetailPage({
   const order = await getOrder(db, id);
   if (!order) notFound();
   const existingInvoice = await getInvoiceByOrderId(db, order.id);
+  const trackingLink = await getActiveOrderTrackingLink(db, order.id);
   const invoiceable =
     !order.cancelledManually &&
     order.status !== "cancelled" &&
@@ -107,6 +110,20 @@ export default async function OrderDetailPage({
         <p className="alert alert-success" role="status">
           پیش‌فاکتور به سفارش تبدیل شد.
         </p>
+      )}
+
+      {(canManage || trackingLink) && (
+        <section className="card">
+          <div className="card-head">
+            <h2 className="card-title">لینک پیگیری سفارش برای مشتری</h2>
+            <span className="muted small">مشتری بدون ورود، پیشرفت کارها را می‌بیند</span>
+          </div>
+          <TrackingLinkPanel
+            orderId={order.id}
+            token={trackingLink?.token ?? null}
+            canManage={canManage}
+          />
+        </section>
       )}
 
       <section className="card">

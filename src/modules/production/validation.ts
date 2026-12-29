@@ -1,11 +1,13 @@
-import { toPersianDigits } from "../../lib/format";
+import { todayIsoDate, toPersianDigits } from "../../lib/format";
 import { AppError } from "../auth/errors";
 import { toLatinDigits } from "../customers/validation";
 import { addMinutes, tehranLocalToDate } from "./schedule";
 import {
+  isDowntimeReason,
   isStationKind,
   MAX_STAGE_DURATION_MINUTES,
   MIN_STAGE_DURATION_MINUTES,
+  type DowntimeReason,
   type StationKind,
 } from "./status";
 
@@ -18,16 +20,117 @@ export const MAX_PRODUCED_QUANTITY = 1_000_000_000_000;
 
 // ---------- stations ----------
 
-export function validateStationInput(raw: { name: string; kind: string }): {
+export type StationFormRaw = {
+  name: string;
+  kind: string;
+  hourlyRate?: string | number;
+  serviceIntervalDays?: string | number;
+  lastServiceOn?: string;
+};
+
+export type StationData = {
   name: string;
   kind: StationKind;
-} {
+  /** Machine cost per hour (0 = not set). */
+  hourlyRate: number;
+  /** Days between services (null = no periodic service). */
+  serviceIntervalDays: number | null;
+  lastServiceOn: string | null;
+};
+
+/** Machine hourly rate: whole number, zero or more. Empty text gives zero. */
+export function parseHourlyRate(raw: string | number | undefined): number {
+  const textValue = String(raw ?? "").trim();
+  if (textValue === "") return 0;
+  const latin = toLatinDigits(textValue).replace(/[,\s٬،]/g, "");
+  if (!/^\d+$/.test(latin)) {
+    throw new AppError("هزینه ساعتی دستگاه باید عدد صحیح و صفر یا بیشتر باشد.");
+  }
+  const value = Number(latin);
+  if (!Number.isSafeInteger(value) || value > 1_000_000_000_000) {
+    throw new AppError("هزینه ساعتی دستگاه خیلی بزرگ است.");
+  }
+  return value;
+}
+
+/** Service interval in days: empty = no periodic service, else 1 to 3650. */
+export function parseServiceIntervalDays(raw: string | number | undefined): number | null {
+  const textValue = String(raw ?? "").trim();
+  if (textValue === "") return null;
+  const latin = toLatinDigits(textValue);
+  if (!/^\d+$/.test(latin)) {
+    throw new AppError("بازه سرویس را به روز و عدد صحیح وارد کنید.");
+  }
+  const value = Number(latin);
+  if (value < 1 || value > 3650) {
+    throw new AppError("بازه سرویس باید بین ۱ تا ۳۶۵۰ روز باشد.");
+  }
+  return value;
+}
+
+/** Last service date: empty = not set, else a valid ISO date (YYYY-MM-DD). */
+export function parseOptionalIsoDate(raw: string | undefined, label: string): string | null {
+  const textValue = (raw ?? "").trim();
+  if (textValue === "") return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(textValue)) throw new AppError(`${label} معتبر نیست.`);
+  const [y, m, d] = textValue.split("-").map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d, 12));
+  if (
+    date.getUTCFullYear() !== y ||
+    date.getUTCMonth() !== m - 1 ||
+    date.getUTCDate() !== d
+  ) {
+    throw new AppError(`${label} معتبر نیست.`);
+  }
+  return textValue;
+}
+
+export function validateStationInput(raw: StationFormRaw): StationData {
   const name = (raw.name ?? "").trim();
   if (!name) throw new AppError("نام ایستگاه را بنویسید.");
   if (name.length > 80) throw new AppError("نام ایستگاه حداکثر ۸۰ نویسه است.");
   const kind = (raw.kind ?? "").trim();
   if (!isStationKind(kind)) throw new AppError("نوع ایستگاه را از فهرست انتخاب کنید.");
-  return { name, kind };
+  const hourlyRate = parseHourlyRate(raw.hourlyRate);
+  const serviceIntervalDays = parseServiceIntervalDays(raw.serviceIntervalDays);
+  const lastServiceOn = parseOptionalIsoDate(raw.lastServiceOn, "تاریخ آخرین سرویس");
+  return { name, kind, hourlyRate, serviceIntervalDays, lastServiceOn };
+}
+
+// ---------- machine stops ----------
+
+export type DowntimeInputRaw = {
+  stationId?: string;
+  reason?: string;
+  minutes?: string | number;
+  occurredOn?: string;
+  note?: string;
+};
+
+export type DowntimeData = {
+  stationId: string;
+  reason: DowntimeReason;
+  minutes: number;
+  occurredOn: string;
+  note: string | null;
+};
+
+export function validateDowntimeInput(raw: DowntimeInputRaw, today: string = todayIsoDate()): DowntimeData {
+  const stationId = (raw.stationId ?? "").trim();
+  if (!stationId) throw new AppError("ایستگاه را انتخاب کنید.");
+  const reason = (raw.reason ?? "").trim();
+  if (!isDowntimeReason(reason)) throw new AppError("دلیل توقف را از فهرست انتخاب کنید.");
+  const minutesText = toLatinDigits(String(raw.minutes ?? "").trim());
+  if (!/^\d+$/.test(minutesText)) throw new AppError("مدت توقف را به دقیقه و عدد صحیح وارد کنید.");
+  const minutes = Number(minutesText);
+  if (minutes < 1 || minutes > MAX_STAGE_DURATION_MINUTES) {
+    throw new AppError("مدت توقف باید بین ۱ دقیقه و ۷ روز باشد.");
+  }
+  const occurredOn =
+    parseOptionalIsoDate(raw.occurredOn, "تاریخ توقف") ?? today;
+  const note = (raw.note ?? "").trim() || null;
+  if (note && note.length > 300) throw new AppError("یادداشت توقف حداکثر ۳۰۰ نویسه است.");
+  return { stationId, reason, minutes, occurredOn, note };
 }
 
 // ---------- template stages ----------

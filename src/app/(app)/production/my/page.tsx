@@ -13,7 +13,7 @@ import {
   stageStatusBadgeClass,
 } from "@/modules/production/format";
 import { dateToTehranLocal, toTehranDate } from "@/modules/production/schedule";
-import { listMyWorkStages, type MyWorkStage } from "@/modules/production/service";
+import { getStation, listMyWorkStages, type MyWorkStage } from "@/modules/production/service";
 import { stageStatusLabel } from "@/modules/production/status";
 
 export const metadata: Metadata = { title: "ثبت تولید من" };
@@ -73,6 +73,11 @@ function StageWorkTable({ items, canRecord }: { items: MyWorkStage[]; canRecord:
                 {stage.actualMinutes !== null && (
                   <span className="item-sub">کارکرد: {formatDuration(stage.actualMinutes)}</span>
                 )}
+                {stage.remainingMinutes !== null && (
+                  <span className="item-sub">
+                    زمان باقی‌مانده (از سرعت واقعی): {formatDuration(stage.remainingMinutes)}
+                  </span>
+                )}
                 {stage.note && <span className="item-sub">یادداشت: {stage.note}</span>}
               </td>
               <td>
@@ -128,7 +133,11 @@ function StageWorkTable({ items, canRecord }: { items: MyWorkStage[]; canRecord:
   );
 }
 
-export default async function MyProductionPage() {
+export default async function MyProductionPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ station?: string }>;
+}) {
   const user = await requireUser();
   const canView = hasPermission(user.permissions, "production.view");
   const canRecord =
@@ -136,8 +145,20 @@ export default async function MyProductionPage() {
     hasPermission(user.permissions, "production.manage");
   if (!canView && !canRecord) redirect("/?denied=1");
 
+  const sp = await searchParams;
+  const stationId = (sp.station ?? "").trim();
   const db = await getDb();
-  const mine = await listMyWorkStages(db, user.id);
+  const station = stationId ? await getStation(db, stationId) : null;
+  const filterStationId = station?.id ?? null;
+  const allMine = await listMyWorkStages(db, user.id);
+  const filter = (items: MyWorkStage[]) =>
+    filterStationId ? items.filter((stage) => stage.stationId === filterStationId) : items;
+  const mine = {
+    overdue: filter(allMine.overdue),
+    today: filter(allMine.today),
+    tomorrow: filter(allMine.tomorrow),
+    later: filter(allMine.later),
+  };
   const total = mine.overdue.length + mine.today.length + mine.tomorrow.length + mine.later.length;
   const groups: Group[] = [
     { key: "overdue", title: "دیرکرد", tone: "red", items: mine.overdue },
@@ -156,6 +177,14 @@ export default async function MyProductionPage() {
             اینجا ثبت کنید. هر مرحله وقتی شروع می‌شود که همه‌ی مرحله‌های قبلی همان کار تمام شده
             باشند.
           </p>
+          {filterStationId && (
+            <p className="muted">
+              فیلتر ایستگاه: <strong>{station?.name}</strong>{" · "}
+              <Link className="link" href="/production/my">
+                نمایش همه‌ی مرحله‌ها
+              </Link>
+            </p>
+          )}
         </div>
         <div className="quick-links">
           {canView && (
@@ -186,7 +215,11 @@ export default async function MyProductionPage() {
 
       {total === 0 ? (
         <section className="card empty-state">
-          <p className="empty-title">مرحله‌ی بازی به شما سپرده نشده است.</p>
+          <p className="empty-title">
+            {filterStationId
+              ? "مرحله‌ی بازی از این ایستگاه به شما سپرده نشده است."
+              : "مرحله‌ی بازی به شما سپرده نشده است."}
+          </p>
           <p className="muted">
             مسئول مرحله‌های تولید را مدیر در «مسیر تولید» هر کار تعیین می‌کند. وقتی مرحله‌ای به
             شما سپرده شود، اینجا نمایش داده می‌شود.

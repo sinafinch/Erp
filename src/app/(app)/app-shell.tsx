@@ -14,6 +14,7 @@ export async function AppShell({ user, children }: { user: SessionUser; children
   ];
   if (hasPermission(user.permissions, "customers.view")) {
     items.push({ href: "/customers", label: "مشتریان" });
+    items.push({ href: "/messages", label: "پیام‌های مشتری" });
   }
   if (hasPermission(user.permissions, "catalog.view")) {
     items.push({ href: "/catalog", label: "کالاها و قیمت‌ها" });

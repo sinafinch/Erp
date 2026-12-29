@@ -10,10 +10,21 @@ type Props = {
   stationId?: string;
   defaultName?: string;
   defaultKind?: string;
+  defaultHourlyRate?: number | string;
+  defaultServiceIntervalDays?: number | string | null;
+  defaultLastServiceOn?: string | null;
 };
 
-/** One-screen form for a workstation (name and kind). */
-export function StationForm({ mode, stationId = "", defaultName = "", defaultKind = "digital" }: Props) {
+/** One-screen form for a workstation (name, kind, hourly rate and service interval). */
+export function StationForm({
+  mode,
+  stationId = "",
+  defaultName = "",
+  defaultKind = "digital",
+  defaultHourlyRate = "",
+  defaultServiceIntervalDays = "",
+  defaultLastServiceOn = "",
+}: Props) {
   const [state, formAction] = useActionState(
     mode === "create" ? createStationAction : updateStationAction,
     {} as ActionState,
@@ -43,6 +54,37 @@ export function StationForm({ mode, stationId = "", defaultName = "", defaultKin
             </option>
           ))}
         </select>
+      </label>
+      <label className="field">
+        <span>هزینه ساعتی دستگاه (تومان، با اپراتور)</span>
+        <input
+          className="input"
+          type="text"
+          name="hourlyRate"
+          inputMode="numeric"
+          defaultValue={defaultHourlyRate === 0 ? "" : String(defaultHourlyRate)}
+          placeholder="مثلاً ۵۰۰۰۰۰؛ خالی یعنی ثبت نشده"
+        />
+      </label>
+      <label className="field">
+        <span>بازه سرویس (روز)</span>
+        <input
+          className="input"
+          type="text"
+          name="serviceIntervalDays"
+          inputMode="numeric"
+          defaultValue={defaultServiceIntervalDays === null ? "" : String(defaultServiceIntervalDays)}
+          placeholder="مثلاً ۹۰؛ خالی یعنی سرویس دورهای ندارد"
+        />
+      </label>
+      <label className="field">
+        <span>تاریخ آخرین سرویس</span>
+        <input
+          className="input"
+          type="date"
+          name="lastServiceOn"
+          defaultValue={defaultLastServiceOn ?? ""}
+        />
       </label>
       {state.error && (
         <p className="alert alert-error" role="alert">

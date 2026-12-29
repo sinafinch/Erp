@@ -9,7 +9,13 @@ import { catalogCategories, catalogItems } from "../catalog/schema";
 import { unitLabel, type UnitKey } from "../catalog/validation";
 import { getCurrency, currencyLabel } from "../settings/service";
 import { roundQuantity } from "./format";
-import { inventoryTransactions, warehouses, type WarehouseRow } from "./schema";
+import {
+  inventoryTransactions,
+  stockCountItems,
+  stockCounts,
+  warehouses,
+  type WarehouseRow,
+} from "./schema";
 import { isTransactionType, transactionTypeLabel, type TransactionType } from "./status";
 import {
   validateReversalNote,
@@ -20,6 +26,7 @@ import {
 import { orders, jobs } from "../orders/schema";
 import { purchaseInvoices } from "../purchasing/schema";
 import { customers } from "../customers/schema";
+import { toLatinDigits } from "../customers/validation";
 
 export type InventoryActor = { id: string; fullName: string; permissions: readonly string[] };
 
@@ -1043,5 +1050,312 @@ export async function createTransactionsBatch(
       }
     }
     return { count: rows.length, itemIds: [...new Set(itemIds)] };
+  });
+}
+
+// ---------- stock counts (انبارگردانی) ----------
+
+export type StockCountStatus = "draft" | "applied";
+
+export type StockCountSummary = {
+  id: string;
+  warehouseId: string;
+  warehouseName: string;
+  status: StockCountStatus;
+  countedOn: string;
+  note: string | null;
+  createdByName: string | null;
+  createdAt: Date;
+  appliedAt: Date | null;
+  itemCount: number;
+  countedCount: number;
+};
+
+export type StockCountLine = {
+  itemId: string;
+  code: string;
+  name: string;
+  unit: UnitKey;
+  /** Stock of the warehouse when the count was created. */
+  systemQuantity: number;
+  countedQuantity: number | null;
+};
+
+export type StockCountDetail = StockCountSummary & { lines: StockCountLine[] };
+
+export function stockCountStatusLabel(status: string): string {
+  return status === "applied" ? "اعمال‌شده" : "پیش‌نویس";
+}
+
+/** Counted amount typed by the user: empty = not counted yet; Persian digits are accepted. */
+export function parseCountedQuantity(raw: string, label: string): number | null {
+  const latin = toLatinDigits(String(raw ?? "").trim())
+    .replace(/[,\s٬،]/g, "")
+    .replace(/[٫\u066B]/g, ".");
+  if (latin === "") return null;
+  if (!/^\d+(\.\d{1,3})?$/.test(latin)) {
+    throw new AppError(`${label}: مقدار شمارش‌شده باید عدد مثبت یا صفر باشد (حداکثر ۳ رقم اعشار).`);
+  }
+  const value = Number(latin);
+  if (!Number.isFinite(value) || value < 0 || value > 1_000_000_000_000) {
+    throw new AppError(`${label}: مقدار شمارش‌شده باید عدد مثبت یا صفر باشد (حداکثر ۳ رقم اعشار).`);
+  }
+  return round3(value);
+}
+
+/** All stock counts with the number of items and counted items. */
+export async function listStockCounts(db: Db): Promise<StockCountSummary[]> {
+  const rows = await db
+    .select({
+      id: stockCounts.id,
+      warehouseId: stockCounts.warehouseId,
+      warehouseName: warehouses.name,
+      status: stockCounts.status,
+      countedOn: stockCounts.countedOn,
+      note: stockCounts.note,
+      createdByName: stockCounts.createdByName,
+      createdAt: stockCounts.createdAt,
+      appliedAt: stockCounts.appliedAt,
+    })
+    .from(stockCounts)
+    .innerJoin(warehouses, eq(stockCounts.warehouseId, warehouses.id))
+    .orderBy(desc(stockCounts.createdAt))
+    .limit(100);
+
+  const stats = await db
+    .select({
+      countId: stockCountItems.countId,
+      total: count(),
+      counted: sql<string>`count(${stockCountItems.countedQuantity})`,
+    })
+    .from(stockCountItems)
+    .groupBy(stockCountItems.countId);
+  const statsByCount = new Map(stats.map((row) => [row.countId, row]));
+
+  return rows.map((row) => {
+    const stat = statsByCount.get(row.id);
+    return {
+      ...row,
+      status: (row.status === "applied" ? "applied" : "draft") as StockCountStatus,
+      itemCount: Number(stat?.total ?? 0),
+      countedCount: Number(stat?.counted ?? 0),
+    };
+  });
+}
+
+/** One stock count with all its lines (system snapshot and counted amounts). */
+export async function getStockCount(db: Db, countId: string): Promise<StockCountDetail | null> {
+  const [row] = await db
+    .select({
+      id: stockCounts.id,
+      warehouseId: stockCounts.warehouseId,
+      warehouseName: warehouses.name,
+      status: stockCounts.status,
+      countedOn: stockCounts.countedOn,
+      note: stockCounts.note,
+      createdByName: stockCounts.createdByName,
+      createdAt: stockCounts.createdAt,
+      appliedAt: stockCounts.appliedAt,
+    })
+    .from(stockCounts)
+    .innerJoin(warehouses, eq(stockCounts.warehouseId, warehouses.id))
+    .where(eq(stockCounts.id, countId))
+    .limit(1);
+  if (!row) return null;
+
+  const lineRows = await db
+    .select({
+      itemId: stockCountItems.itemId,
+      code: catalogItems.code,
+      name: catalogItems.name,
+      unit: catalogItems.unit,
+      systemQuantity: stockCountItems.systemQuantity,
+      countedQuantity: stockCountItems.countedQuantity,
+    })
+    .from(stockCountItems)
+    .innerJoin(catalogItems, eq(stockCountItems.itemId, catalogItems.id))
+    .where(eq(stockCountItems.countId, countId))
+    .orderBy(asc(catalogItems.name), asc(catalogItems.code));
+
+  const lines: StockCountLine[] = lineRows.map((line) => ({
+    itemId: line.itemId,
+    code: line.code,
+    name: line.name,
+    unit: line.unit as UnitKey,
+    systemQuantity: round3(Number(line.systemQuantity)),
+    countedQuantity: line.countedQuantity === null ? null : round3(Number(line.countedQuantity)),
+  }));
+
+  return {
+    ...row,
+    status: row.status === "applied" ? "applied" : "draft",
+    itemCount: lines.length,
+    countedCount: lines.filter((line) => line.countedQuantity !== null).length,
+    lines,
+  };
+}
+
+/**
+ * Starts a stock count for one warehouse: snapshots the system stock of every
+ * active tracked item. Only one draft per warehouse is allowed at a time.
+ */
+export async function createStockCount(
+  db: Db,
+  actor: InventoryActor,
+  raw: { warehouseId?: string; countedOn?: string; note?: string },
+): Promise<{ id: string }> {
+  assertManage(actor);
+  const warehouseId = (raw.warehouseId ?? "").trim();
+  if (!warehouseId) throw new AppError("انبار را انتخاب کنید.");
+  const warehouse = await getWarehouseRow(db, warehouseId);
+  if (!warehouse) throw new AppError("انبار انتخاب‌شده پیدا نشد.");
+  if (!warehouse.isActive) throw new AppError("انبار انتخاب‌شده غیرفعال است.");
+
+  const countedOnRaw = (raw.countedOn ?? "").trim();
+  const countedOn = countedOnRaw === "" ? todayIsoDate() : countedOnRaw;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(countedOn)) throw new AppError("تاریخ انبارگردانی معتبر نیست.");
+  const dateCheck = new Date(`${countedOn}T12:00:00Z`);
+  if (Number.isNaN(dateCheck.getTime()) || dateCheck.toISOString().slice(0, 10) !== countedOn) {
+    throw new AppError("تاریخ انبارگردانی معتبر نیست.");
+  }
+  const note = (raw.note ?? "").trim() || null;
+  if (note && note.length > 300) throw new AppError("یادداشت انبارگردانی حداکثر ۳۰۰ نویسه است.");
+
+  const [draft] = await db
+    .select({ id: stockCounts.id })
+    .from(stockCounts)
+    .where(and(eq(stockCounts.warehouseId, warehouseId), eq(stockCounts.status, "draft")))
+    .limit(1);
+  if (draft) {
+    throw new AppError("برای این انبار یک انبارگردانی پیش‌نویس وجود دارد؛ اول آن را اعمال کنید.");
+  }
+
+  const items = await db
+    .select({ id: catalogItems.id })
+    .from(catalogItems)
+    .where(and(eq(catalogItems.trackInventory, true), eq(catalogItems.isActive, true)))
+    .orderBy(asc(catalogItems.name), asc(catalogItems.code));
+  if (items.length === 0) throw new AppError("کالای انبارداری‌شده‌ی فعالی وجود ندارد.");
+
+  const snapshots: Array<{ itemId: string; quantity: number }> = [];
+  for (const item of items) {
+    snapshots.push({ itemId: item.id, quantity: await getStock(db, item.id, warehouseId) });
+  }
+
+  const id = await db.transaction(async (tx) => {
+    const txDb = tx as unknown as Db;
+    const [created] = await txDb
+      .insert(stockCounts)
+      .values({
+        warehouseId,
+        countedOn,
+        note,
+        status: "draft",
+        createdBy: actor.id,
+        createdByName: actor.fullName,
+      })
+      .returning();
+    if (snapshots.length > 0) {
+      await txDb.insert(stockCountItems).values(
+        snapshots.map((snapshot) => ({
+          countId: created.id,
+          itemId: snapshot.itemId,
+          systemQuantity: snapshot.quantity,
+          countedQuantity: null,
+        })),
+      );
+    }
+    return created.id;
+  });
+
+  return { id };
+}
+
+/** Saves the counted amounts of a draft count. Empty text keeps an item uncounted. */
+export async function saveStockCount(
+  db: Db,
+  actor: InventoryActor,
+  countId: string,
+  entries: Array<{ itemId: string; counted: string }>,
+): Promise<{ updated: number }> {
+  assertManage(actor);
+  const count = await getStockCount(db, countId);
+  if (!count) throw new AppError("انبارگردانی پیدا نشد.");
+  if (count.status !== "draft") throw new AppError("این انبارگردانی اعمال شده و قابل تغییر نیست.");
+
+  const byItem = new Map(count.lines.map((line) => [line.itemId, line]));
+  const updates: Array<{ itemId: string; counted: number | null }> = [];
+  for (const entry of entries) {
+    const line = byItem.get(entry.itemId);
+    if (!line) continue;
+    const value = parseCountedQuantity(entry.counted, `کالای «${line.name}»`);
+    updates.push({ itemId: entry.itemId, counted: value });
+  }
+
+  await db.transaction(async (tx) => {
+    const txDb = tx as unknown as Db;
+    for (const update of updates) {
+      await txDb
+        .update(stockCountItems)
+        .set({ countedQuantity: update.counted })
+        .where(and(eq(stockCountItems.countId, countId), eq(stockCountItems.itemId, update.itemId)));
+    }
+    await txDb
+      .update(stockCounts)
+      .set({ updatedAt: new Date() })
+      .where(eq(stockCounts.id, countId));
+  });
+
+  return { updated: updates.length };
+}
+
+/**
+ * Applies a draft count: for every item with a counted amount that differs from
+ * the stock right now, one «adjust» transaction is written (linked to the count
+ * in its note). The count is locked after that.
+ */
+export async function applyStockCount(
+  db: Db,
+  actor: InventoryActor,
+  countId: string,
+): Promise<{ adjusted: number; unchanged: number }> {
+  assertManage(actor);
+  const count = await getStockCount(db, countId);
+  if (!count) throw new AppError("انبارگردانی پیدا نشد.");
+  if (count.status !== "draft") throw new AppError("این انبارگردانی قبلاً اعمال شده است.");
+  const countedLines = count.lines.filter((line) => line.countedQuantity !== null);
+  if (countedLines.length === 0) {
+    throw new AppError("هیچ کالایی شمارش نشده است؛ اول مقدار شمارش‌شده را ذخیره کنید.");
+  }
+
+  const warehouse = await getWarehouseRow(db, count.warehouseId);
+  if (!warehouse) throw new AppError("انبار انبارگردانی پیدا نشد.");
+
+  return db.transaction(async (tx) => {
+    const txDb = tx as unknown as Db;
+    let adjusted = 0;
+    let unchanged = 0;
+    for (const line of countedLines) {
+      const current = await getStock(txDb, line.itemId, count.warehouseId);
+      const difference = round3((line.countedQuantity as number) - current);
+      if (Math.abs(difference) < 0.0005) {
+        unchanged += 1;
+        continue;
+      }
+      await createTransaction(txDb, actor, {
+        itemId: line.itemId,
+        warehouseId: count.warehouseId,
+        type: "adjust",
+        countedQuantity: String(line.countedQuantity),
+        occurredOn: count.countedOn,
+        note: `انبارگردانی ${formatJalaliDate(count.countedOn)}`,
+      });
+      adjusted += 1;
+    }
+    await txDb
+      .update(stockCounts)
+      .set({ status: "applied", appliedAt: new Date(), updatedAt: new Date() })
+      .where(eq(stockCounts.id, countId));
+    return { adjusted, unchanged };
   });
 }

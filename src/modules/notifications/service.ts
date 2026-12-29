@@ -4,12 +4,13 @@ import { toPersianDigits } from "../../lib/format";
 import { hasPermission, type PermissionKey } from "../auth/permissions";
 import { leaveRequests } from "../employees/schema";
 import { getAwaitingProofCount } from "../files/service";
-import { getInvoicingStats } from "../invoicing/service";
+import { getChequesAndDebts, getInvoicingStats } from "../invoicing/service";
 import { listStock } from "../inventory/service";
 import { jobs, orders } from "../orders/schema";
-import { listMyWorkStages } from "../production/service";
+import { listMyWorkStages, listStations } from "../production/service";
 import { jobStages } from "../production/schema";
-import { getPurchaseStats } from "../purchasing/service";
+import { getPurchaseStats, getPurchaseSuggestions } from "../purchasing/service";
+import { todayIsoDate } from "../../lib/format";
 import { quotes } from "../quotes/schema";
 
 export type InboxUser = { id: string; fullName: string; permissions: readonly string[] };
@@ -110,6 +111,28 @@ export async function getInbox(
     }
   }
 
+  if (can("production.view")) {
+    const stations = await listStations(db);
+    const due = stations.filter(
+      (station) =>
+        station.isActive && station.serviceDaysLeft !== null && station.serviceDaysLeft <= 7,
+    );
+    if (due.length > 0) {
+      const late = due.filter((station) => (station.serviceDaysLeft as number) < 0).length;
+      items.push({
+        key: "station-service",
+        title: "سرویس دوره‌ای دستگاه‌ها",
+        detail:
+          late > 0
+            ? `${fmt(due.length)} ایستگاه تا ۷ روز آینده به سرویس نیاز دارد؛ ${fmt(late)} مورد از موعد گذشته است.`
+            : `${fmt(due.length)} ایستگاه تا ۷ روز آینده به سرویس دوره‌ای نیاز دارد.`,
+        count: due.length,
+        href: "/production/stations",
+        severity: late > 0 ? "danger" : "warning",
+      });
+    }
+  }
+
   if (can("quotes.view")) {
     const [row] = await db
       .select({ n: count() })
@@ -140,6 +163,24 @@ export async function getInbox(
         severity: "danger",
       });
     }
+    const cheques = await getChequesAndDebts(db, todayIsoDate(now));
+    const lateCheques = cheques.totals.overdueCount;
+    const soonCheques = cheques.totals.dueSoonCount;
+    if (lateCheques > 0 || soonCheques > 0) {
+      items.push({
+        key: "cheques-due",
+        title: "چک‌های سررسید گذشته یا نزدیک سررسید",
+        detail:
+          lateCheques > 0 && soonCheques > 0
+            ? `${fmt(lateCheques)} چک از سررسید گذشته و ${fmt(soonCheques)} چک تا ۷ روز آینده سررسید می‌شود.`
+            : lateCheques > 0
+              ? `${fmt(lateCheques)} چک از سررسید گذشته است.`
+              : `${fmt(soonCheques)} چک تا ۷ روز آینده سررسید می‌شود.`,
+        count: lateCheques + soonCheques,
+        href: "/invoicing/cheques",
+        severity: lateCheques > 0 ? "danger" : "warning",
+      });
+    }
   }
 
   if (can("purchasing.view")) {
@@ -152,6 +193,17 @@ export async function getInbox(
         count: stats.awaitingGoods,
         href: "/purchasing",
         severity: "warning",
+      });
+    }
+    const suggestions = await getPurchaseSuggestions(db);
+    if (suggestions.length > 0) {
+      items.push({
+        key: "purchase-suggestions",
+        title: "پیشنهاد خرید کالا",
+        detail: `${fmt(suggestions.length)} کالا زیر حداقل موجودی است یا برای کارهای باز لازم می‌شود؛ لیست خرید را ببینید.`,
+        count: suggestions.length,
+        href: "/purchasing/suggestions",
+        severity: "info",
       });
     }
   }

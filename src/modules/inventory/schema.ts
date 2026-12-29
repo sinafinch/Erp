@@ -86,3 +86,53 @@ export const inventoryTransactions = pgTable(
 
 export type WarehouseRow = typeof warehouses.$inferSelect;
 export type InventoryTransactionRow = typeof inventoryTransactions.$inferSelect;
+
+/**
+ * Stock count sessions (انبارگردانی). A draft holds the snapshot of the system
+ * stock of every tracked item in one warehouse; the counted amounts are typed
+ * in (or opened by scanning the QR label of an item). «Apply» writes one
+ * adjustment row for every item whose counted amount differs from the stock
+ * at that moment, then locks the session.
+ */
+export const stockCounts = pgTable(
+  "stock_counts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    warehouseId: uuid("warehouse_id")
+      .notNull()
+      .references(() => warehouses.id, { onDelete: "restrict" }),
+    status: varchar("status", { length: 20 }).notNull().default("draft"),
+    countedOn: date("counted_on", { mode: "string" }).notNull(),
+    note: varchar("note", { length: 300 }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdByName: varchar("created_by_name", { length: 120 }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    appliedAt: timestamp("applied_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("stock_counts_warehouse_idx").on(t.warehouseId),
+    index("stock_counts_status_idx").on(t.status),
+  ],
+);
+
+export const stockCountItems = pgTable(
+  "stock_count_items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    countId: uuid("count_id")
+      .notNull()
+      .references(() => stockCounts.id, { onDelete: "cascade" }),
+    itemId: uuid("item_id")
+      .notNull()
+      .references(() => catalogItems.id, { onDelete: "restrict" }),
+    systemQuantity: numeric("system_quantity", { precision: 14, scale: 3, mode: "number" })
+      .notNull()
+      .default(0),
+    countedQuantity: numeric("counted_quantity", { precision: 14, scale: 3, mode: "number" }),
+  },
+  (t) => [uniqueIndex("stock_count_items_count_item_idx").on(t.countId, t.itemId)],
+);
+
+export type StockCountRow = typeof stockCounts.$inferSelect;
+export type StockCountItemRow = typeof stockCountItems.$inferSelect;

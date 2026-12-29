@@ -1,11 +1,12 @@
 import Link from "next/link";
 
-export type InventorySection = "stock" | "transactions" | "warehouses";
+export type InventorySection = "stock" | "transactions" | "warehouses" | "counts";
 
 const TABS: { key: InventorySection; href: string; label: string }[] = [
   { key: "stock", href: "/inventory", label: "موجودی" },
   { key: "transactions", href: "/inventory/transactions", label: "گردش‌های انبار" },
   { key: "warehouses", href: "/inventory/warehouses", label: "انبارها" },
+  { key: "counts", href: "/inventory/counts", label: "انبارگردانی" },
 ];
 
 /** Small tab bar inside the inventory section. Keeps the main menu short. */

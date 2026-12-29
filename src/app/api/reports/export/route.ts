@@ -5,6 +5,7 @@ import { getCurrentUser } from "@/modules/auth/session";
 import * as invoicingSvc from "@/modules/invoicing/service";
 import * as purchasingSvc from "@/modules/purchasing/service";
 import * as reportsSvc from "@/modules/reports/service";
+import * as costingSvc from "@/modules/costing/service";
 
 /**
  * CSV export of the reports.
@@ -55,6 +56,15 @@ export async function GET(request: Request) {
         csv = reportsSvc.consumptionCsv(await reportsSvc.getConsumptionReport(db, user, { from, to }));
         filename = "consumption.csv";
         break;
+      case "job-costing": {
+        if (!hasPermission(user.permissions, "invoicing.view")) {
+          return new Response("شما به این بخش دسترسی ندارید.", { status: 403 });
+        }
+        const costing = await costingSvc.getJobCostingReport(db, { from, to });
+        csv = costingSvc.jobCostingCsv(costing);
+        filename = "job-costing.csv";
+        break;
+      }
       case "sales": {
         if (!hasPermission(user.permissions, "invoicing.view")) {
           return new Response("شما به این بخش دسترسی ندارید.", { status: 403 });

@@ -7,6 +7,7 @@ import { actorFor, actorForAny } from "../auth/actor";
 import { AppError } from "../auth/errors";
 import * as service from "./service";
 import { jobStatusLabel, orderStatusLabel } from "./status";
+import * as tracking from "./tracking";
 import { parseConvertJobsJson, parseOrderJobsJson } from "./validation";
 
 export type ActionState = { error?: string; success?: string; warning?: string };
@@ -113,6 +114,26 @@ export async function changeJobStatusAction(
   } catch (error) {
     return fail(error);
   }
+}
+
+// ---------- public tracking link ----------
+
+export async function createTrackingLinkAction(formData: FormData): Promise<void> {
+  const actor = await actorFor("orders.manage");
+  if ("error" in actor) throw new AppError(actor.error ?? "شما به این کار دسترسی ندارید.");
+  const orderId = text(formData, "orderId");
+  const db = await getDb();
+  await tracking.createOrderTrackingLink(db, actor.user, orderId);
+  revalidatePath(`/orders/${orderId}`);
+}
+
+export async function revokeTrackingLinkAction(formData: FormData): Promise<void> {
+  const actor = await actorFor("orders.manage");
+  if ("error" in actor) throw new AppError(actor.error ?? "شما به این کار دسترسی ندارید.");
+  const orderId = text(formData, "orderId");
+  const db = await getDb();
+  await tracking.revokeOrderTrackingLink(db, actor.user, orderId);
+  revalidatePath(`/orders/${orderId}`);
 }
 
 export async function cancelOrderAction(

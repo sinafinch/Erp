@@ -5,6 +5,7 @@ type Props = {
   active:
     | "center"
     | "gross-profit"
+    | "job-costing"
     | "customers"
     | "stations"
     | "overdue-jobs"
@@ -20,6 +21,7 @@ export function ReportsNav({ active, permissions }: Props) {
     ...(canMoney
       ? ([
           { key: "gross-profit", href: "/reports/gross-profit", label: "سود ناخالص" },
+          { key: "job-costing", href: "/reports/job-costing", label: "بهای تمام‌شده کار" },
           { key: "customers", href: "/reports/customers", label: "عملکرد مشتری" },
         ] as const)
       : []),

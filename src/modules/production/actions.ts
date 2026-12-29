@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getDb } from "@/db/client";
 import { toPersianDigits } from "@/lib/format";
-import { actorFor } from "../auth/actor";
+import { actorFor, actorForAny } from "../auth/actor";
 import { AppError } from "../auth/errors";
 import { formatTimeRange } from "./format";
 import * as service from "./service";
@@ -78,6 +78,16 @@ function revalidateTemplates(): void {
   revalidatePath("/");
 }
 
+function stationRaw(formData: FormData) {
+  return {
+    name: text(formData, "name"),
+    kind: text(formData, "kind"),
+    hourlyRate: text(formData, "hourlyRate"),
+    serviceIntervalDays: text(formData, "serviceIntervalDays"),
+    lastServiceOn: text(formData, "lastServiceOn"),
+  };
+}
+
 // ---------- stations ----------
 
 export async function createStationAction(
@@ -89,10 +99,7 @@ export async function createStationAction(
 
   try {
     const db = await getDb();
-    await service.createStation(db, actor.user, {
-      name: text(formData, "name"),
-      kind: text(formData, "kind"),
-    });
+    await service.createStation(db, actor.user, stationRaw(formData));
     revalidateStations();
   } catch (error) {
     return fail(error);
@@ -109,15 +116,38 @@ export async function updateStationAction(
 
   try {
     const db = await getDb();
-    await service.updateStation(db, actor.user, text(formData, "stationId"), {
-      name: text(formData, "name"),
-      kind: text(formData, "kind"),
-    });
+    await service.updateStation(db, actor.user, text(formData, "stationId"), stationRaw(formData));
     revalidateStations();
   } catch (error) {
     return fail(error);
   }
   redirect("/production/stations?updated=1");
+}
+
+// ---------- machine stops (توقف دستگاه) ----------
+
+export async function createDowntimeAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const actor = await actorForAny(["production.manage", "production.update_own_stage"]);
+  if ("error" in actor) return actor;
+
+  try {
+    const db = await getDb();
+    await service.createStationDowntime(db, actor.user, {
+      stationId: text(formData, "stationId"),
+      reason: text(formData, "reason"),
+      minutes: text(formData, "minutes"),
+      occurredOn: text(formData, "occurredOn"),
+      note: text(formData, "note"),
+    });
+    revalidatePath("/production/downtimes");
+    revalidatePath("/reports");
+    return { success: "توقف دستگاه ثبت شد." };
+  } catch (error) {
+    return fail(error);
+  }
 }
 
 export async function toggleStationAction(

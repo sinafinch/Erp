@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getDb } from "@/db/client";
+import { toPersianDigits } from "@/lib/format";
 import { actorFor, actorForAny } from "../auth/actor";
 import { AppError } from "../auth/errors";
 import * as service from "./service";
@@ -186,4 +187,84 @@ export async function createTransactionsBatchAction(
     return fail(error);
   }
   redirect(`/inventory/new/batch?done=${count}`);
+}
+
+// ---------- stock counts (انبارگردانی) ----------
+
+export async function createStockCountAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const actor = await actorFor("inventory.manage");
+  if ("error" in actor) return actor;
+
+  let id = "";
+  try {
+    const db = await getDb();
+    const created = await service.createStockCount(db, actor.user, {
+      warehouseId: text(formData, "warehouseId"),
+      countedOn: text(formData, "countedOn"),
+      note: text(formData, "note"),
+    });
+    id = created.id;
+    revalidatePath("/inventory/counts");
+    revalidateInventory();
+  } catch (error) {
+    return fail(error);
+  }
+  redirect(`/inventory/counts/${id}`);
+}
+
+export async function saveStockCountAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const actor = await actorFor("inventory.manage");
+  if ("error" in actor) return actor;
+
+  const countId = text(formData, "countId");
+  const entries: Array<{ itemId: string; counted: string }> = [];
+  for (const key of formData.keys()) {
+    if (key.startsWith("item_")) {
+      entries.push({ itemId: key.slice(5), counted: text(formData, key) });
+    }
+  }
+  if (entries.length === 0) return { error: "کالایی برای ذخیره پیدا نشد." };
+
+  try {
+    const db = await getDb();
+    await service.saveStockCount(db, actor.user, countId, entries);
+    revalidatePath(`/inventory/counts/${countId}`);
+    revalidatePath("/inventory/counts");
+  } catch (error) {
+    return fail(error);
+  }
+  return { success: "مقادیر شمارش ذخیره شد." };
+}
+
+export async function applyStockCountAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const actor = await actorFor("inventory.manage");
+  if ("error" in actor) return actor;
+
+  const countId = text(formData, "countId");
+  try {
+    const db = await getDb();
+    const result = await service.applyStockCount(db, actor.user, countId);
+    revalidatePath(`/inventory/counts/${countId}`);
+    revalidatePath("/inventory/counts");
+    revalidateInventory();
+    return {
+      success:
+        result.adjusted > 0
+          ? `انبارگردانی اعمال شد؛ ${toPersianDigits(result.adjusted)} کالا اصلاح شد${
+              result.unchanged > 0 ? ` و ${toPersianDigits(result.unchanged)} کالا تغییری نداشت` : ""
+            }.`
+          : "انبارگردانی اعمال شد؛ موجودی هیچ کالایی با شمارش فرق نداشت.",
+    };
+  } catch (error) {
+    return fail(error);
+  }
 }

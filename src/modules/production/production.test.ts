@@ -420,6 +420,9 @@ describe("validation (pure)", () => {
     expect(validateStationInput({ name: "  چاپ دیجیتال ۲ ", kind: "digital" })).toEqual({
       name: "چاپ دیجیتال ۲",
       kind: "digital",
+      hourlyRate: 0,
+      serviceIntervalDays: null,
+      lastServiceOn: null,
     });
     expect(() => validateStationInput({ name: " ", kind: "digital" })).toThrow("نام ایستگاه");
     expect(() => validateStationInput({ name: "x", kind: "printer" })).toThrow("نوع ایستگاه");

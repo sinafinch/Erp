@@ -35,7 +35,15 @@ export default async function EditStationPage({ params }: { params: Promise<{ id
       </header>
 
       <section className="card card-narrow">
-        <StationForm mode="edit" stationId={station.id} defaultName={station.name} defaultKind={station.kind} />
+        <StationForm
+          mode="edit"
+          stationId={station.id}
+          defaultName={station.name}
+          defaultKind={station.kind}
+          defaultHourlyRate={station.hourlyRate}
+          defaultServiceIntervalDays={station.serviceIntervalDays}
+          defaultLastServiceOn={station.lastServiceOn}
+        />
       </section>
     </div>
   );

@@ -47,6 +47,12 @@ export default async function ProductionDayPage({
           <Link className="btn btn-secondary" href="/production/templates">
             الگوهای مسیر
           </Link>
+          <Link className="btn btn-secondary" href="/production/downtimes">
+            توقف دستگاه‌ها
+          </Link>
+          <Link className="btn btn-secondary" href="/production/imposition">
+            ماشین‌حساب کاغذ
+          </Link>
           <Link className="btn btn-secondary" href={`/production/plan?start=${date}`}>
             داشبورد برنامه‌ریزی هفته
           </Link>

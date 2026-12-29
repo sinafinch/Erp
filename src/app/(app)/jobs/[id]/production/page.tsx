@@ -199,6 +199,11 @@ export default async function JobProductionPage({ params }: { params: Promise<{ 
                           {toPersianDigits(stage.setupMinutes)} دقیقه آماده‌سازی +{" "}
                           {toPersianDigits(stage.minutesPer1000)} دقیقه هر ۱۰۰۰
                         </span>
+                        {stage.remainingMinutes !== null && (
+                          <span className="item-sub">
+                            زمان باقی‌مانده (از سرعت واقعی): {formatDuration(stage.remainingMinutes)}
+                          </span>
+                        )}
                       </td>
                       <td>
                         {stage.plannedStart && stage.plannedEnd ? (

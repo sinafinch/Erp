@@ -5,10 +5,12 @@ import {
   desc,
   eq,
   gt,
+  gte,
   inArray,
   isNotNull,
   isNull,
   lt,
+  lte,
   ne,
   notInArray,
   or,
@@ -17,7 +19,7 @@ import {
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { Db } from "../../db/client";
-import { addDaysIso, isIsoDate, toPersianDigits, todayIsoDate } from "../../lib/format";
+import { addDaysIso, isIsoDate, jalaliMonthStart, toPersianDigits, todayIsoDate } from "../../lib/format";
 import { AppError } from "../auth/errors";
 import { hasPermission } from "../auth/permissions";
 import { users } from "../auth/schema";
@@ -50,11 +52,15 @@ import {
   productionStations,
   productionTemplates,
   productionTemplateStages,
+  stationDowntimes,
 } from "./schema";
 import {
   canChangeStageStatus,
+  downtimeReasonLabel,
+  estimateRemainingMinutes,
   estimateStageDuration,
   isStageStatus,
+  serviceInfo,
   stageStatusLabel,
   type StageStatus,
   type StationKind,
@@ -62,11 +68,14 @@ import {
 import {
   parseOptionalActualTime,
   parseOptionalQuantity,
+  validateDowntimeInput,
   validateStageInput,
   validateStageNote,
   validateStationInput,
   validateTemplateInput,
+  type DowntimeInputRaw,
   type StageFormRaw,
+  type StationFormRaw,
   type TemplateStageRaw,
 } from "./validation";
 
@@ -81,6 +90,13 @@ export type StationItem = {
   kind: StationKind;
   isActive: boolean;
   usageCount: number;
+  /** Machine cost per hour (includes operator); 0 = not set. */
+  hourlyRate: number;
+  serviceIntervalDays: number | null;
+  lastServiceOn: string | null;
+  /** Next service date and days left (negative = late); null when not set. */
+  nextServiceOn: string | null;
+  serviceDaysLeft: number | null;
 };
 
 export type TemplateStageItem = {
@@ -141,6 +157,8 @@ export type StageItem = {
   status: StageStatus;
   note: string | null;
   isOverdue: boolean;
+  /** Remaining minutes of a running stage from its real speed; null when unknown. */
+  remainingMinutes: number | null;
   conflictIds: string[];
   history: StageHistoryEntry[];
 };
@@ -250,6 +268,7 @@ export type MyWorkStage = {
   customerName: string;
   deliveryDate: string;
   name: string;
+  stationId: string;
   stationName: string;
   setupMinutes: number;
   minutesPer1000: number;
@@ -263,6 +282,8 @@ export type MyWorkStage = {
   actualStart: Date | null;
   actualEnd: Date | null;
   actualMinutes: number | null;
+  /** Remaining minutes from the real speed of a running stage; null when unknown. */
+  remainingMinutes: number | null;
   status: StageStatus;
   note: string | null;
   isOverdue: boolean;
@@ -617,19 +638,31 @@ export async function listStations(
       name: productionStations.name,
       kind: productionStations.kind,
       isActive: productionStations.isActive,
+      hourlyRate: productionStations.hourlyRate,
+      serviceIntervalDays: productionStations.serviceIntervalDays,
+      lastServiceOn: productionStations.lastServiceOn,
       usageCount: count(jobStages.id),
     })
     .from(productionStations)
     .leftJoin(jobStages, eq(jobStages.stationId, productionStations.id))
     .groupBy(productionStations.id)
     .orderBy(asc(productionStations.name));
-  const items = rows.map((row) => ({
-    id: row.id,
-    name: row.name,
-    kind: row.kind as StationKind,
-    isActive: row.isActive,
-    usageCount: Number(row.usageCount),
-  }));
+  const today = todayIsoDate();
+  const items = rows.map((row) => {
+    const service = serviceInfo(row.lastServiceOn, row.serviceIntervalDays, today);
+    return {
+      id: row.id,
+      name: row.name,
+      kind: row.kind as StationKind,
+      isActive: row.isActive,
+      usageCount: Number(row.usageCount),
+      hourlyRate: Number(row.hourlyRate ?? 0),
+      serviceIntervalDays: row.serviceIntervalDays,
+      lastServiceOn: row.lastServiceOn,
+      nextServiceOn: service?.nextServiceOn ?? null,
+      serviceDaysLeft: service?.daysLeft ?? null,
+    };
+  });
   return options.includeInactive ? items : items.filter((item) => item.isActive);
 }
 
@@ -652,7 +685,7 @@ async function assertStationNameFree(db: Db, name: string, excludeId?: string): 
 export async function createStation(
   db: Db,
   actor: ProductionActor,
-  raw: { name: string; kind: string },
+  raw: StationFormRaw,
 ): Promise<{ id: string }> {
   assertManage(actor);
   const data = validateStationInput(raw);
@@ -662,6 +695,9 @@ export async function createStation(
     .values({
       name: data.name,
       kind: data.kind,
+      hourlyRate: data.hourlyRate,
+      serviceIntervalDays: data.serviceIntervalDays,
+      lastServiceOn: data.lastServiceOn,
       createdBy: actor.id,
       updatedBy: actor.id,
     })
@@ -673,7 +709,7 @@ export async function updateStation(
   db: Db,
   actor: ProductionActor,
   stationId: string,
-  raw: { name: string; kind: string },
+  raw: StationFormRaw,
 ): Promise<void> {
   assertManage(actor);
   const data = validateStationInput(raw);
@@ -682,7 +718,15 @@ export async function updateStation(
   await assertStationNameFree(db, data.name, stationId);
   await db
     .update(productionStations)
-    .set({ name: data.name, kind: data.kind, updatedBy: actor.id, updatedAt: new Date() })
+    .set({
+      name: data.name,
+      kind: data.kind,
+      hourlyRate: data.hourlyRate,
+      serviceIntervalDays: data.serviceIntervalDays,
+      lastServiceOn: data.lastServiceOn,
+      updatedBy: actor.id,
+      updatedAt: new Date(),
+    })
     .where(eq(productionStations.id, stationId));
 }
 
@@ -702,6 +746,132 @@ export async function setStationActive(
     .update(productionStations)
     .set({ isActive: active, updatedBy: actor.id, updatedAt: new Date() })
     .where(eq(productionStations.id, stationId));
+}
+
+// ---------- machine stops (توقف دستگاه) ----------
+
+export type DowntimeItem = {
+  id: string;
+  stationId: string;
+  stationName: string;
+  reason: string;
+  reasonLabel: string;
+  minutes: number;
+  occurredOn: string;
+  note: string | null;
+  createdByName: string | null;
+  createdAt: Date;
+};
+
+export type DowntimeReport = {
+  from: string;
+  to: string;
+  rows: DowntimeItem[];
+  totalMinutes: number;
+  totalCount: number;
+  byStation: Array<{ stationId: string; stationName: string; minutes: number; count: number }>;
+  byReason: Array<{ reason: string; reasonLabel: string; minutes: number; count: number }>;
+};
+
+/** Records a machine stop. Managers and station operators can do this. */
+export async function createStationDowntime(
+  db: Db,
+  actor: ProductionActor,
+  raw: DowntimeInputRaw,
+): Promise<{ id: string }> {
+  const allowed =
+    hasPermission(actor.permissions, "production.manage") ||
+    hasPermission(actor.permissions, "production.update_own_stage");
+  if (!allowed) throw new AppError("شما به این کار دسترسی ندارید.");
+  const data = validateDowntimeInput(raw);
+  const station = await getStation(db, data.stationId);
+  if (!station) throw new AppError("ایستگاه انتخاب‌شده پیدا نشد.");
+  const [row] = await db
+    .insert(stationDowntimes)
+    .values({
+      stationId: data.stationId,
+      reason: data.reason,
+      minutes: data.minutes,
+      occurredOn: data.occurredOn,
+      note: data.note,
+      createdBy: actor.id,
+      createdByName: actor.fullName,
+    })
+    .returning();
+  return { id: row.id };
+}
+
+/** Stops of the stations in a date range with totals per station and per reason. */
+export async function getDowntimeReport(
+  db: Db,
+  params: { from?: string; to?: string; stationId?: string } = {},
+): Promise<DowntimeReport> {
+  const today = todayIsoDate();
+  const from = params.from && isIsoDate(params.from) ? params.from : jalaliMonthStart(today);
+  const to = params.to && isIsoDate(params.to) ? params.to : today;
+  if (from > to) throw new AppError("تاریخ شروع نباید بعد از تاریخ پایان باشد.");
+
+  const conditions: SQL[] = [
+    gte(stationDowntimes.occurredOn, from),
+    lte(stationDowntimes.occurredOn, to),
+  ];
+  if (params.stationId) conditions.push(eq(stationDowntimes.stationId, params.stationId));
+
+  const rows = await db
+    .select({
+      id: stationDowntimes.id,
+      stationId: stationDowntimes.stationId,
+      stationName: productionStations.name,
+      reason: stationDowntimes.reason,
+      minutes: stationDowntimes.minutes,
+      occurredOn: stationDowntimes.occurredOn,
+      note: stationDowntimes.note,
+      createdByName: stationDowntimes.createdByName,
+      createdAt: stationDowntimes.createdAt,
+    })
+    .from(stationDowntimes)
+    .innerJoin(productionStations, eq(stationDowntimes.stationId, productionStations.id))
+    .where(and(...conditions))
+    .orderBy(desc(stationDowntimes.occurredOn), desc(stationDowntimes.createdAt));
+
+  const items: DowntimeItem[] = rows.map((row) => ({
+    ...row,
+    reasonLabel: downtimeReasonLabel(row.reason),
+  }));
+
+  const stationMap = new Map<string, { stationId: string; stationName: string; minutes: number; count: number }>();
+  const reasonMap = new Map<string, { reason: string; reasonLabel: string; minutes: number; count: number }>();
+  for (const item of items) {
+    const station = stationMap.get(item.stationId) ?? {
+      stationId: item.stationId,
+      stationName: item.stationName,
+      minutes: 0,
+      count: 0,
+    };
+    station.minutes += item.minutes;
+    station.count += 1;
+    stationMap.set(item.stationId, station);
+
+    const reason = reasonMap.get(item.reason) ?? {
+      reason: item.reason,
+      reasonLabel: item.reasonLabel,
+      minutes: 0,
+      count: 0,
+    };
+    reason.minutes += item.minutes;
+    reason.count += 1;
+    reasonMap.set(item.reason, reason);
+  }
+
+  return {
+    from,
+    to,
+    rows: items,
+    totalMinutes: items.reduce((sum, item) => sum + item.minutes, 0),
+    totalCount: items.length,
+    byStation: [...stationMap.values()].sort((a, b) => b.minutes - a.minutes),
+    byReason: [...reasonMap.values()].sort((a, b) => b.minutes - a.minutes),
+  };
 }
 
 // ---------- route templates ----------
@@ -967,6 +1137,13 @@ export async function getJobProduction(
       actualStart: stage.actualStart,
       actualEnd: stage.actualEnd,
       actualMinutes: actualMinutesBetween(stage.actualStart, stage.actualEnd),
+      remainingMinutes: estimateRemainingMinutes({
+        status: stage.status,
+        actualStart: stage.actualStart,
+        printedQuantity: stage.printedQuantity,
+        targetQuantity: ctx.jobQuantity,
+        now,
+      }),
       status: stage.status as StageStatus,
       note: stage.note,
       isOverdue: isStageOverdue(stage, now),
@@ -2123,6 +2300,7 @@ export async function listMyWorkStages(
   const rows = await db
     .select({
       stage: jobStages,
+      stationId: productionStations.id,
       stationName: productionStations.name,
       jobId: jobs.id,
       orderId: orders.id,
@@ -2169,6 +2347,7 @@ export async function listMyWorkStages(
       customerName: row.customerName,
       deliveryDate: row.deliveryDate,
       name: stage.name,
+      stationId: row.stationId,
       stationName: row.stationName,
       setupMinutes: stage.setupMinutes,
       minutesPer1000: stage.minutesPer1000,
@@ -2182,6 +2361,13 @@ export async function listMyWorkStages(
       actualStart: stage.actualStart,
       actualEnd: stage.actualEnd,
       actualMinutes: actualMinutesBetween(stage.actualStart, stage.actualEnd),
+      remainingMinutes: estimateRemainingMinutes({
+        status: stage.status,
+        actualStart: stage.actualStart,
+        printedQuantity: stage.printedQuantity,
+        targetQuantity: row.jobQuantity,
+        now,
+      }),
       status: stage.status as StageStatus,
       note: stage.note,
       isOverdue: isStageOverdue(stage, now),

@@ -22,6 +22,7 @@ import { users } from "../auth/schema";
 import { customers } from "../customers/schema";
 import { toLatinDigits } from "../customers/validation";
 import { hasApprovedVersionForJob } from "../files/service";
+import { sendOrderReadyMessage } from "../notifications/sms";
 import { getQuote } from "../quotes/service";
 import { quotes, quoteStatusHistory } from "../quotes/schema";
 import {
@@ -529,7 +530,7 @@ export async function changeJobStatus(
       : READY_PRINT_WARNING_NOTE
     : note;
 
-  return db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx) => {
     await tx
       .update(jobs)
       .set({ status, ...(note ? { note } : {}), updatedBy: actor.id, updatedAt: new Date() })
@@ -574,6 +575,12 @@ export async function changeJobStatus(
 
     return { jobStatus: status, orderStatus: derived, orderChanged, warning };
   });
+
+  // Customer message (SMS) when the job becomes ready for delivery; never breaks the change.
+  if (status === "ready_delivery") {
+    await sendOrderReadyMessage(db, jobId);
+  }
+  return result;
 }
 
 /**

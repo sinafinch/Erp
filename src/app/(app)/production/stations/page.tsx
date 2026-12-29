@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { getDb } from "@/db/client";
-import { toPersianDigits } from "@/lib/format";
+import { formatJalaliDate, toPersianDigits } from "@/lib/format";
 import { requirePermission } from "@/modules/auth/guard";
 import { hasPermission } from "@/modules/auth/permissions";
 import { StationForm } from "@/modules/production/components/station-form";
@@ -37,6 +37,12 @@ export default async function StationsPage({
           <Link className="btn btn-secondary" href="/production/templates">
             الگوهای مسیر
           </Link>
+          <Link className="btn btn-secondary" href="/production/stations/qr">
+            برچسب QR ایستگاه‌ها
+          </Link>
+          <Link className="btn btn-secondary" href="/production/downtimes">
+            توقف دستگاه‌ها
+          </Link>
         </div>
       </header>
 
@@ -64,6 +70,8 @@ export default async function StationsPage({
                 <tr>
                   <th>نام ایستگاه</th>
                   <th>نوع</th>
+                  <th>هزینه ساعتی</th>
+                  <th>سرویس بعدی</th>
                   <th>وضعیت</th>
                   <th>مراحل کار</th>
                   {canManage && <th>عملیات</th>}
@@ -76,6 +84,26 @@ export default async function StationsPage({
                       <span className="line-desc">{station.name}</span>
                     </td>
                     <td>{stationKindLabel(station.kind)}</td>
+                    <td>
+                      {station.hourlyRate > 0 ? `${toPersianDigits(station.hourlyRate)} تومان` : "—"}
+                    </td>
+                    <td>
+                      {station.nextServiceOn ? (
+                        <div className="badge-row">
+                          <span className="badge badge-gray">{formatJalaliDate(station.nextServiceOn)}</span>
+                          {station.serviceDaysLeft !== null && station.serviceDaysLeft < 0 && (
+                            <span className="badge badge-red">سررسید گذشته</span>
+                          )}
+                          {station.serviceDaysLeft !== null &&
+                            station.serviceDaysLeft >= 0 &&
+                            station.serviceDaysLeft <= 7 && (
+                              <span className="badge badge-warning">نزدیک</span>
+                            )}
+                        </div>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
                     <td>
                       <span className={station.isActive ? "badge badge-green" : "badge badge-gray"}>
                         {station.isActive ? "فعال" : "غیرفعال"}

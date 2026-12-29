@@ -7,6 +7,7 @@ import {
   gte,
   ilike,
   inArray,
+  isNotNull,
   lte,
   ne,
   or,
@@ -1730,6 +1731,145 @@ export async function getInvoicingStats(db: Db): Promise<InvoicingStats> {
 export function invoiceQuantityLabel(quantity: number, unit: string): string {
   const formatter = new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 3 });
   return `${formatter.format(quantity)} ${unitLabel(unit)}`;
+}
+
+// ---------- cheques and debts ----------
+
+/** Days before the due date in which a cheque counts as «due soon». */
+export const CHEQUE_DUE_SOON_DAYS = 7;
+
+export type ChequeBucket = "overdue" | "due_soon" | "upcoming";
+
+export type ChequeRow = {
+  id: string;
+  customerId: string;
+  customerName: string;
+  mobile: string | null;
+  amount: number;
+  /** Cheque number (the reference of the payment). */
+  reference: string | null;
+  chequeDueDate: string;
+  paidOn: string;
+  bucket: ChequeBucket;
+  /** Negative = days past the due date. */
+  daysUntilDue: number;
+  invoiceNumbers: string[];
+  notes: string | null;
+  receivedByName: string | null;
+};
+
+export type ChequesAndDebts = {
+  today: string;
+  cheques: ChequeRow[];
+  totals: {
+    overdueAmount: number;
+    dueSoonAmount: number;
+    upcomingAmount: number;
+    overdueCount: number;
+    dueSoonCount: number;
+  };
+  overdueInvoices: SalesReportRow[];
+  overdueInvoiceTotal: number;
+  currency: Currency;
+};
+
+export function chequeBucketLabel(bucket: ChequeBucket): string {
+  if (bucket === "overdue") return "سررسید گذشته";
+  if (bucket === "due_soon") return "نزدیک سررسید";
+  return "آینده";
+}
+
+/** Active cheques of customers with their due date bucket, plus overdue invoices. */
+export async function getChequesAndDebts(
+  db: Db,
+  today: string = todayIsoDate(),
+): Promise<ChequesAndDebts> {
+  const currency = await getCurrency(db);
+  const rows = await db
+    .select({
+      id: payments.id,
+      customerId: payments.customerId,
+      customerName: customers.name,
+      mobile: customers.mobile,
+      amount: payments.amount,
+      reference: payments.reference,
+      chequeDueDate: payments.chequeDueDate,
+      paidOn: payments.paidOn,
+      notes: payments.notes,
+      receivedByName: payments.receivedByName,
+    })
+    .from(payments)
+    .innerJoin(customers, eq(payments.customerId, customers.id))
+    .where(
+      and(
+        eq(payments.method, "cheque"),
+        eq(payments.status, "active"),
+        isNotNull(payments.chequeDueDate),
+      ),
+    )
+    .orderBy(asc(payments.chequeDueDate), asc(payments.createdAt));
+
+  const ids = rows.map((row) => row.id);
+  const allocationRows = ids.length > 0
+    ? await db
+        .select({
+          paymentId: paymentAllocations.paymentId,
+          invoiceNumber: invoices.number,
+        })
+        .from(paymentAllocations)
+        .innerJoin(invoices, eq(paymentAllocations.invoiceId, invoices.id))
+        .where(inArray(paymentAllocations.paymentId, ids))
+    : [];
+  const invoiceNumbersByPayment = new Map<string, string[]>();
+  for (const row of allocationRows) {
+    const list = invoiceNumbersByPayment.get(row.paymentId) ?? [];
+    if (!list.includes(row.invoiceNumber)) list.push(row.invoiceNumber);
+    invoiceNumbersByPayment.set(row.paymentId, list);
+  }
+
+  const cheques: ChequeRow[] = rows.map((row) => {
+    const dueDate = row.chequeDueDate as string;
+    const daysUntilDue = daysBetweenIso(today, dueDate);
+    const bucket: ChequeBucket =
+      daysUntilDue < 0 ? "overdue" : daysUntilDue <= CHEQUE_DUE_SOON_DAYS ? "due_soon" : "upcoming";
+    return {
+      id: row.id,
+      customerId: row.customerId,
+      customerName: row.customerName,
+      mobile: row.mobile,
+      amount: Number(row.amount),
+      reference: row.reference,
+      chequeDueDate: dueDate,
+      paidOn: row.paidOn,
+      bucket,
+      daysUntilDue,
+      invoiceNumbers: invoiceNumbersByPayment.get(row.id) ?? [],
+      notes: row.notes,
+      receivedByName: row.receivedByName,
+    };
+  });
+
+  const overdueCheques = cheques.filter((cheque) => cheque.bucket === "overdue");
+  const dueSoonCheques = cheques.filter((cheque) => cheque.bucket === "due_soon");
+  const upcomingCheques = cheques.filter((cheque) => cheque.bucket === "upcoming");
+  const sum = (list: ChequeRow[]) => list.reduce((total, cheque) => total + cheque.amount, 0);
+
+  const sales = await getSalesReport(db, { from: today, to: today });
+
+  return {
+    today,
+    cheques,
+    totals: {
+      overdueAmount: sum(overdueCheques),
+      dueSoonAmount: sum(dueSoonCheques),
+      upcomingAmount: sum(upcomingCheques),
+      overdueCount: overdueCheques.length,
+      dueSoonCount: dueSoonCheques.length,
+    },
+    overdueInvoices: sales.overdueRows,
+    overdueInvoiceTotal: sales.overdueTotal,
+    currency,
+  };
 }
 
 export { paymentStatusLabel };

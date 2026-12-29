@@ -1,4 +1,4 @@
-import { boolean, index, integer, numeric, pgTable, timestamp, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
+import { bigint, boolean, date, index, integer, numeric, pgTable, timestamp, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
 import { users } from "../auth/schema";
 import { catalogItems } from "../catalog/schema";
 import { jobs } from "../orders/schema";
@@ -13,6 +13,12 @@ export const productionStations = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     name: varchar("name", { length: 80 }).notNull(),
     kind: varchar("kind", { length: 30 }).notNull().default("other"),
+    /** Machine cost per hour in the app currency (includes the operator); used in job costing. */
+    hourlyRate: bigint("hourly_rate", { mode: "number" }).notNull().default(0),
+    /** Days between two services of the machine; null = no periodic service. */
+    serviceIntervalDays: integer("service_interval_days"),
+    /** Date of the last service (ISO YYYY-MM-DD). */
+    lastServiceOn: date("last_service_on", { mode: "string" }),
     isActive: boolean("is_active").notNull().default(true),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
@@ -20,6 +26,31 @@ export const productionStations = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex("production_stations_name_idx").on(t.name)],
+);
+
+/**
+ * Stops of a machine (توقف دستگاه): why and for how many minutes the station
+ * did not work. reason: breakdown, setup, material, operator, other.
+ */
+export const stationDowntimes = pgTable(
+  "station_downtimes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    stationId: uuid("station_id")
+      .notNull()
+      .references(() => productionStations.id, { onDelete: "restrict" }),
+    reason: varchar("reason", { length: 20 }).notNull(),
+    minutes: integer("minutes").notNull(),
+    occurredOn: date("occurred_on", { mode: "string" }).notNull(),
+    note: varchar("note", { length: 300 }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdByName: varchar("created_by_name", { length: 120 }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("station_downtimes_station_idx").on(t.stationId),
+    index("station_downtimes_occurred_idx").on(t.occurredOn),
+  ],
 );
 
 /**

@@ -121,3 +121,27 @@ export const orderStatusHistory = pgTable(
   },
   (t) => [index("order_status_history_order_idx").on(t.orderId)],
 );
+
+/**
+ * Public tracking links of an order (لینک پیگیری سفارش). The customer opens
+ * /track/<token> without signing in and sees the progress of the jobs and
+ * stages. The token is a random secret and can be revoked.
+ */
+export const orderTrackingLinks = pgTable(
+  "order_tracking_links",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    token: varchar("token", { length: 64 }).notNull().unique(),
+    orderId: uuid("order_id")
+      .notNull()
+      .references(() => orders.id, { onDelete: "cascade" }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdByName: varchar("created_by_name", { length: 120 }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (t) => [index("order_tracking_links_order_idx").on(t.orderId)],
+);
+
+export type OrderTrackingLinkRow = typeof orderTrackingLinks.$inferSelect;
