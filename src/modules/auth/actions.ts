@@ -63,7 +63,7 @@ export async function loginAction(
   }
 
   const store = await cookies();
-  store.set(SESSION_COOKIE, token, sessionCookieOptions());
+  store.set(SESSION_COOKIE, token, await sessionCookieOptions());
   redirect("/");
 }
 
